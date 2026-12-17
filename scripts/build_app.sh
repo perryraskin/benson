@@ -31,6 +31,7 @@ rm -rf "${APP_DIR}"
 mkdir -p "${MACOS_DIR}" "${CONTENTS_DIR}/Resources"
 cp "${BIN_PATH}" "${MACOS_DIR}/${APP_NAME}"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
+cp -R "${BUILD_SCRATCH}/release/BlissUI_BlissUI.bundle" "${CONTENTS_DIR}/Resources/"
 
 # Copy macOS AppIcon.icns so Jarvis has a crisp native icon in Accessibility, Dock & Finder
 if [[ -f "${ROOT_DIR}/Resources/AppIcon.icns" ]]; then
@@ -85,7 +86,7 @@ cat > "${CONTENTS_DIR}/Info.plist" << 'EOF'
   <key>CFBundleVersion</key>
   <string>5</string>
   <key>LSMinimumSystemVersion</key>
-  <string>14.0</string>
+  <string>15.0</string>
   <key>LSUIElement</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>
@@ -105,7 +106,7 @@ if [[ -z "${SIGN_IDENTITY}" ]]; then
   DEV_ID="$(security find-identity -v -p codesigning 2>/dev/null | grep -m1 "Developer ID Application:" | sed -E 's/.*"([^"]+)".*/\1/' || true)"
   if [[ -n "${DEV_ID}" ]]; then
     SIGN_IDENTITY="${DEV_ID}"
-  elif security find-identity -v -p codesigning 2>/dev/null | grep -q "Benson Local Dev"; then
+  elif security find-identity -p codesigning 2>/dev/null | grep -F '"Benson Local Dev"' >/dev/null; then
     SIGN_IDENTITY="Benson Local Dev"
   elif security find-identity -v -p codesigning 2>/dev/null | grep -q "Jarvis Local Dev"; then
     SIGN_IDENTITY="Jarvis Local Dev"

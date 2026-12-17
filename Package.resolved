@@ -1,6 +1,15 @@
 {
-  "originHash" : "25195ef37264423e6c29515e72a6c149f841556fb8aa50dc7fee027b404e10bd",
+  "originHash" : "9b5c7f3658c6a60e1b00cb0a4410e8c072a940a80e56ddad97ccb3228b0be272",
   "pins" : [
+    {
+      "identity" : "bliss-ui",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/portseif/bliss-ui.git",
+      "state" : {
+        "revision" : "66c30c7da02e955c450d9048853f29b65968e4e9",
+        "version" : "2.7.2"
+      }
+    },
     {
       "identity" : "fluidaudio",
       "kind" : "remoteSourceControl",
@@ -8,6 +17,15 @@
       "state" : {
         "revision" : "a4a2679591e9c9c2fa73c417f60c5cdc1930bdfb",
         "version" : "0.18.7"
+      }
+    },
+    {
+      "identity" : "settingskit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Aeastr/SettingsKit.git",
+      "state" : {
+        "revision" : "5a8f3d06c70f10c0fc5adecee87681142341d0b5",
+        "version" : "3.1.0"
       }
     }
   ],

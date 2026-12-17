@@ -7,17 +7,16 @@ public extension Notification.Name {
 }
 
 @MainActor
-public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem?
-    private var popover: NSPopover?
+    private var settingsWindow: NSWindow?
     private var cancellables: Set<AnyCancellable> = []
     private var memTimer: Task<Void, Never>?
-    private var appBeforePopover: NSRunningApplication?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         let state = AppState.shared
 
-        setupMenuBarAndPopover()
+        setupMenuBar()
         HUDOverlayController.shared.start(appState: state)
         HUDOverlayController.shared.onReplyHoverChanged = { paused in
             AppState.shared.setReplyHoverPaused(paused)
@@ -87,22 +86,6 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
             state.permissions.accessibility = AccessibilityEngine.shared.isTrusted(prompt: false)
             state.permissions.screenRecording = ScreenVisionEngine.shared.hasScreenRecordingPermission()
             state.refreshMemoryUsage()
-
-            // First-run polish: open the menu-bar popover automatically only if setup/permissions still need attention.
-            let needsSetup = Self.needsSetup(
-                providerChoice: state.providerChoice,
-                hasAnthropicKey: state.hasAnthropicKey,
-                hasOpenAIKey: state.hasOpenAIKey,
-                hasCustomKey: state.hasCustomKey,
-                customBaseURL: state.customBaseURL,
-                customModelID: state.customModelID,
-                hasAccessibility: state.permissions.accessibility,
-                hasScreenRecording: state.permissions.screenRecording
-            )
-            if needsSetup {
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                self.showPopover()
-            }
         }
 
         state.$phase
@@ -204,33 +187,23 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
             .store(in: &cancellables)
     }
 
-    private func currentPopoverCGFrame() -> CGRect? {
-        guard let win = popover?.contentViewController?.view.window,
-              let primaryH = NSScreen.screens.first?.frame.height else {
-            return nil
-        }
-        let f = win.frame
-        return CGRect(x: f.origin.x, y: primaryH - f.origin.y - f.height, width: f.width, height: f.height)
+    private func updateSettingsFrame() {
+        guard let window = settingsWindow, window.isVisible,
+              let primaryHeight = NSScreen.screens.first?.frame.maxY else { return }
+        let frame = window.frame
+        let screenFrame = CGRect(x: frame.minX, y: primaryHeight - frame.maxY, width: frame.width, height: frame.height)
+        PopoverMetricsState.shared.setPopoverVisible(true, cgFrame: screenFrame)
     }
 
-    public func popoverWillShow(_ notification: Notification) {
-        PopoverMetricsState.shared.setPopoverVisible(true, cgFrame: currentPopoverCGFrame())
-        AppState.shared.refreshMemoryUsage()
-        memTimer?.cancel()
-        memTimer = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                guard !Task.isCancelled else { break }
-                AppState.shared.refreshMemoryUsage()
-            }
-        }
+    public func windowDidMove(_ notification: Notification) {
+        updateSettingsFrame()
     }
 
-    public func popoverDidShow(_ notification: Notification) {
-        PopoverMetricsState.shared.setPopoverVisible(true, cgFrame: currentPopoverCGFrame())
+    public func windowDidResize(_ notification: Notification) {
+        updateSettingsFrame()
     }
 
-    /// Pure check for whether the setup popover should open automatically on launch.
+    /// Pure check for whether Benson is missing setup requirements.
     /// Localhost custom endpoints (e.g. Ollama, LM Studio, MLX) with a non-empty model ID do not require an API key.
     public nonisolated static func needsSetup(
         providerChoice: LLMProviderChoice,
@@ -254,7 +227,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         return !hasConfiguredProvider || !hasAccessibility || !hasScreenRecording
     }
 
-    public func popoverDidClose(_ notification: Notification) {
+    public func windowWillClose(_ notification: Notification) {
         memTimer?.cancel()
         memTimer = nil
         PopoverMetricsState.shared.setPopoverVisible(false, cgFrame: nil)
@@ -301,46 +274,65 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
     }
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showPopover()
-        return true
+        false
     }
 
-    // MARK: - Direct Menu-Bar Popover (No Intermediate Gray Menu)
-
-    private func setupMenuBarAndPopover() {
+    private func setupMenuBar() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.isVisible = true
-        if let button = item.button {
-            button.target = self
-            button.action = #selector(handleStatusBarClick(_:))
-            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        let menu = NSMenu()
+        let actions: [(String, Selector, String)] = [
+            ("Command Bar", #selector(menuNotchBar), ""),
+            ("New Session", #selector(menuNewSession), ""),
+            ("Stop Current Action", #selector(menuEmergencyStop), ""),
+            ("Open All Settings…", #selector(openSettings), ","),
+            ("Quit Benson", #selector(menuQuit), "q")
+        ]
+        for (title, action, key) in actions {
+            let entry = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            entry.target = self
+            menu.addItem(entry)
         }
-        self.statusItem = item
-
-        let pop = NSPopover()
-        pop.behavior = .transient
-        pop.animates = true
-        pop.delegate = self
-        let rootView = SettingsView(
-            appState: AppState.shared,
-            onOpenNotchBar: { [weak self] in
-                let prior = self?.appBeforePopover
-                self?.closePopover()
-                NotchCommandBarController.shared.show(preferredPreviousApp: prior)
-            },
-            onQuit: { [weak self] in
-                self?.quitApp()
-            }
-        )
-        let host = NSHostingController(rootView: rootView)
-        pop.contentViewController = host
-        pop.contentSize = NSSize(width: 444, height: 590)
-        self.popover = pop
+        item.menu = menu
+        statusItem = item
         PopoverMetricsState.shared.onRequestCloseSettingsPopover = { [weak self] in
-            self?.closePopoverAndYieldFocus()
+            self?.settingsWindow?.close()
+            NSApp.deactivate()
         }
-
         refreshMenuBarAppearance()
+    }
+
+    @objc func openSettings() {
+        let window: NSWindow
+        if let settingsWindow {
+            window = settingsWindow
+        } else {
+            window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
+            window.title = "Benson Settings"
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.contentMinSize = NSSize(width: 670, height: 470)
+            window.setContentSize(NSSize(width: 740, height: 550))
+            if !window.setFrameUsingName("Benson Settings Window") {
+                window.center()
+            }
+            window.setFrameAutosaveName("Benson Settings Window")
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            settingsWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(nil)
+        updateSettingsFrame()
+        AppState.shared.refreshMemoryUsage()
+        if memTimer == nil {
+            memTimer = Task { @MainActor in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    guard !Task.isCancelled else { break }
+                    AppState.shared.refreshMemoryUsage()
+                }
+            }
+        }
     }
 
     private func refreshMenuBarAppearance() {
@@ -368,80 +360,6 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         button.title = " Benson"
     }
 
-    @objc private func handleStatusBarClick(_ sender: AnyObject?) {
-        if let event = NSApp.currentEvent, event.type == .rightMouseUp {
-            showQuickContextMenu()
-            return
-        }
-        togglePopover()
-    }
-
-    private func togglePopover() {
-        if let popover, popover.isShown {
-            closePopover()
-        } else {
-            showPopover()
-        }
-    }
-
-    private func showPopover() {
-        guard let button = statusItem?.button, let popover else { return }
-        if !popover.isShown {
-            let front = NSWorkspace.shared.frontmostApplication
-            if front?.bundleIdentifier != Bundle.main.bundleIdentifier {
-                appBeforePopover = front
-            }
-            NSApp.activate(ignoringOtherApps: true)
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            if let win = popover.contentViewController?.view.window {
-                win.makeKey()
-                win.makeFirstResponder(nil)
-            }
-            // AppKit's popover key-view loop can auto-focus the first TextField on the next runloop tick;
-            // clear it so no input box is pre-selected when opening the menu.
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 30_000_000)
-                self?.popover?.contentViewController?.view.window?.makeFirstResponder(nil)
-            }
-        }
-    }
-
-    private func closePopover() {
-        popover?.performClose(nil)
-    }
-
-    private func closePopoverAndYieldFocus() {
-        popover?.performClose(nil)
-        PopoverMetricsState.shared.setPopoverVisible(false, cgFrame: nil)
-        NSApp.deactivate()
-    }
-
-    private func showQuickContextMenu() {
-        guard let button = statusItem?.button else { return }
-        closePopover()
-        let menu = NSMenu()
-
-        let barItem = NSMenuItem(title: "Notch Command Bar (Option + Space)", action: #selector(menuNotchBar), keyEquivalent: "")
-        barItem.target = self
-        menu.addItem(barItem)
-
-        let stopItem = NSMenuItem(title: "Stop (Option + Esc / Esc×2)", action: #selector(menuEmergencyStop), keyEquivalent: "")
-        stopItem.target = self
-        menu.addItem(stopItem)
-
-        let newSessItem = NSMenuItem(title: "New Session", action: #selector(menuNewSession), keyEquivalent: "")
-        newSessItem.target = self
-        menu.addItem(newSessItem)
-
-        menu.addItem(.separator())
-
-        let quitItem = NSMenuItem(title: "Quit Benson", action: #selector(menuQuit), keyEquivalent: "q")
-        quitItem.target = self
-        menu.addItem(quitItem)
-
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
-    }
-
     @objc private func menuNotchBar() {
         NotchCommandBarController.shared.show()
     }
@@ -454,7 +372,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
         JarvisOrchestrator.shared.clearSession(showConfirmation: true)
     }
 
-    @objc private func menuQuit() {
+    @objc fileprivate func menuQuit() {
         quitApp()
     }
 
@@ -485,14 +403,48 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
     }
 }
 
-public struct JarvisApp: App {
-    @NSApplicationDelegateAdaptor(JarvisAppDelegate.self) private var delegate
-
-    public init() {}
-
-    public var body: some Scene {
-        Settings {
-            SettingsView(appState: AppState.shared)
+public enum JarvisApp {
+    @MainActor
+    public static func main() {
+        let app = NSApplication.shared
+        let delegate = JarvisAppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.mainMenu = makeMainMenu(delegate: delegate)
+        withExtendedLifetime(delegate) {
+            app.run()
         }
+    }
+
+    @MainActor
+    private static func makeMainMenu(delegate: JarvisAppDelegate) -> NSMenu {
+        let mainMenu = NSMenu()
+        let application = NSMenuItem()
+        let applicationMenu = NSMenu(title: "Benson")
+        let settings = NSMenuItem(title: "Settings…", action: #selector(JarvisAppDelegate.openSettings), keyEquivalent: ",")
+        settings.target = delegate
+        applicationMenu.addItem(settings)
+        let quit = NSMenuItem(title: "Quit Benson", action: #selector(JarvisAppDelegate.menuQuit), keyEquivalent: "q")
+        quit.target = delegate
+        applicationMenu.addItem(quit)
+        application.submenu = applicationMenu
+        mainMenu.addItem(application)
+
+        let edit = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        let editingActions: [(String, String, String)] = [
+            ("Undo", "undo:", "z"),
+            ("Redo", "redo:", "Z"),
+            ("Cut", "cut:", "x"),
+            ("Copy", "copy:", "c"),
+            ("Paste", "paste:", "v"),
+            ("Select All", "selectAll:", "a")
+        ]
+        for (title, action, key) in editingActions {
+            editMenu.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
+        }
+        edit.submenu = editMenu
+        mainMenu.addItem(edit)
+        return mainMenu
     }
 }

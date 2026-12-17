@@ -592,6 +592,7 @@ public final class AppState: ObservableObject {
     }
 
     // Keychain presence flags (actual secrets stay strictly in Keychain)
+    @Published public var hasFishAudioKey = false
     @Published public var hasOpenAIKey: Bool = false
     @Published public var hasAnthropicKey: Bool = false
     @Published public var hasCustomKey: Bool = false
@@ -703,6 +704,7 @@ public final class AppState: ObservableObject {
         hasJevKey = KeychainStore.exists(.jev)
         hasGeminiDecisionKey = KeychainStore.exists(.geminiDecision)
         hasGroqKey = KeychainStore.exists(.groq)
+        hasFishAudioKey = KeychainStore.exists(.fishAudio)
     }
 
     public func recordUsage(inputTokens: Int, cachedReadTokens: Int, outputTokens: Int, estimatedUSD: Double) {

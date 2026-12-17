@@ -7,6 +7,7 @@ public enum DarianVoiceChoice: String, CaseIterable, Identifiable, Codable, Send
     case pico = "pico"
     case nano = "nano"
     case clear = "clear"
+    case fishAudio = "fishAudio"
 
     public var id: String { rawValue }
 
@@ -16,12 +17,13 @@ public enum DarianVoiceChoice: String, CaseIterable, Identifiable, Codable, Send
         case .pico: return "Pico"
         case .nano: return "Nano"
         case .clear: return "Clear"
+        case .fishAudio: return "Fish Audio"
         }
     }
 
     public var helperBinaryName: String? {
         switch self {
-        case .off: return nil
+        case .off, .fishAudio: return nil
         case .pico: return "darian-pico"
         case .nano: return "darian-nano"
         case .clear: return "darian-clear"
@@ -93,11 +95,15 @@ public final class DarianTTSPlayer {
     private var activeProcessBox: ActiveProcessBox?
     private var player: AVAudioPlayer?
     private var finishBridge: AudioFinishBridge?
+    private var fishEngine: AVAudioEngine?
+    private var fishNode: AVAudioPlayerNode?
+    private var fishBuffersPending = 0
+    private var fishStreamFinished = false
     private var generation: Int = 0
     private var usingBargeInAEC: Bool = false
 
     public var isSpeaking: Bool {
-        (player?.isPlaying ?? false) || activeSynthTask != nil
+        (player?.isPlaying ?? false) || fishNode != nil || activeSynthTask != nil
     }
 
     private init() {}
@@ -133,7 +139,8 @@ public final class DarianTTSPlayer {
         guard voice != .off else { return }
         let cleaned = Self.sanitizeForSpeech(text)
         guard !cleaned.isEmpty else { return }
-        guard let binaryURL = Self.helperURL(for: voice) else {
+        let binaryURL = Self.helperURL(for: voice)
+        guard voice == .fishAudio || binaryURL != nil else {
             AppState.shared.appendLog("Darian \(voice.displayName) binary not installed in Helpers")
             return
         }
@@ -161,18 +168,34 @@ public final class DarianTTSPlayer {
                     self.activeSynthTask = nil
                 }
             }
-            let pcmData = await Self.synthesizeRawPCM(binaryURL: binaryURL, text: cleaned, processBox: procBox)
-            guard !Task.isCancelled, self.generation == gen else { return }
-            self.activeProcessBox = nil
-
-            guard let pcmData, !pcmData.isEmpty else {
-                self.scheduleUnmute(expectedGen: gen, delayMs: 0)
+            guard let binaryURL else {
+                do {
+                    try await FishAudioSpeech.stream(cleaned) { chunk in
+                        try self.playFishChunk(chunk, expectedGen: gen)
+                    }
+                    guard self.generation == gen else { return }
+                    self.fishStreamFinished = true
+                    if self.fishBuffersPending == 0 {
+                        self.handlePlaybackFinished(expectedGen: gen)
+                    }
+                } catch {
+                    guard !Task.isCancelled, self.generation == gen else { return }
+                    AppState.shared.appendLog("Fish Audio: \(error.localizedDescription)")
+                    self.handlePlaybackFinished(expectedGen: gen)
+                }
                 return
             }
 
-            let wavData = Self.wrapPCM24kMonoInWAV(pcmData)
+            let pcm = await Self.synthesizeRawPCM(binaryURL: binaryURL, text: cleaned, processBox: procBox)
+            guard !Task.isCancelled, self.generation == gen else { return }
+            self.activeProcessBox = nil
+            guard let pcm, !pcm.isEmpty else {
+                self.scheduleUnmute(expectedGen: gen, delayMs: 0)
+                return
+            }
+            let audioData = Self.wrapPCM24kMonoInWAV(pcm)
             do {
-                let avPlayer = try AVAudioPlayer(data: wavData)
+                let avPlayer = try AVAudioPlayer(data: audioData)
                 let bridge = AudioFinishBridge {
                     Task { @MainActor in
                         DarianTTSPlayer.shared.handlePlaybackFinished(expectedGen: gen)
@@ -187,13 +210,69 @@ public final class DarianTTSPlayer {
                     self.handlePlaybackFinished(expectedGen: gen)
                 }
             } catch {
+                AppState.shared.appendLog("\(voice.displayName) audio could not be played.")
                 self.scheduleUnmute(expectedGen: gen, delayMs: 0)
             }
         }
     }
 
+    private func playFishChunk(_ chunk: Data, expectedGen: Int) throws {
+        guard generation == expectedGen else { throw CancellationError() }
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false)!
+        let frames = AVAudioFrameCount(chunk.count / 2)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let samples = buffer.floatChannelData?.pointee else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        buffer.frameLength = frames
+        chunk.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            for frame in 0..<Int(frames) {
+                let bits = bytes.loadUnaligned(fromByteOffset: frame * 2, as: Int16.self)
+                samples[frame] = Float(Int16(littleEndian: bits)) / 32_768
+            }
+        }
+
+        let node: AVAudioPlayerNode
+        if let fishNode {
+            node = fishNode
+        } else {
+            let engine = AVAudioEngine()
+            node = AVAudioPlayerNode()
+            engine.attach(node)
+            engine.connect(node, to: engine.mainMixerNode, format: format)
+            try engine.start()
+            node.volume = 0.92
+            fishEngine = engine
+            fishNode = node
+        }
+
+        fishBuffersPending += 1
+        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.generation == expectedGen, self.fishNode != nil else { return }
+                self.fishBuffersPending -= 1
+                if self.fishStreamFinished && self.fishBuffersPending == 0 {
+                    self.handlePlaybackFinished(expectedGen: expectedGen)
+                }
+            }
+        }
+        if !node.isPlaying {
+            node.play()
+        }
+    }
+
+    private func stopFishPlayback() {
+        let node = fishNode
+        fishNode = nil
+        node?.stop()
+        fishEngine?.stop()
+        fishEngine = nil
+        fishBuffersPending = 0
+        fishStreamFinished = false
+    }
+
     public func stop(unmuteImmediately: Bool = true) {
-        let wasAudiblyPlaying = player?.isPlaying ?? false
+        let wasAudiblyPlaying = (player?.isPlaying ?? false) || (fishNode?.isPlaying ?? false)
         generation += 1
         let gen = generation
         activeSynthTask?.cancel()
@@ -202,6 +281,7 @@ public final class DarianTTSPlayer {
         unmuteTask = nil
         activeProcessBox?.terminate()
         activeProcessBox = nil
+        stopFishPlayback()
         player?.stop()
         player = nil
         finishBridge = nil
@@ -214,6 +294,7 @@ public final class DarianTTSPlayer {
 
     private func handlePlaybackFinished(expectedGen: Int) {
         guard generation == expectedGen else { return }
+        stopFishPlayback()
         activeSynthTask = nil
         player = nil
         finishBridge = nil

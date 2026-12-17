@@ -5,7 +5,7 @@
 <h1 align="center">Benson</h1>
 
 <p align="center">
-  A native macOS (Apple Silicon, macOS 14+) voice and vision desktop agent built in Swift 6.<br/>
+  A native macOS (Apple Silicon, macOS 15+) voice and vision desktop agent built in Swift 6.<br/>
   Watches your screen when needed, listens 100% locally ($0 voice API fees), and controls your Mac with your own API keys (BYOK).
 </p>
 
@@ -30,7 +30,7 @@ https://github.com/user-attachments/assets/a097c641-787c-4eeb-92fe-eb5b4cdb278a
 
 ## Build & Run
 
-Requires Apple Silicon Mac running macOS 14+ and Xcode / Swift 6.2.
+Requires Apple Silicon Mac running macOS 15+ and Xcode / Swift 6.2.
 
 ```zsh
 git clone https://github.com/kenveroworks/benson.git

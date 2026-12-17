@@ -1,17 +1,18 @@
 import AppKit
 import AVFoundation
+import BlissUI
 import Security
 import ServiceManagement
+import SettingsKit
 import Speech
 import SwiftUI
 
-public struct SettingsView: View {
+public struct SettingsView: SettingsContainer {
     @ObservedObject var appState: AppState
-    private let onOpenNotchBar: (() -> Void)?
-    private let onQuit: (() -> Void)?
+    @Environment(\.colorScheme) private var colorScheme
 
     private enum FocusField: Hashable {
-        case anthropicKey, openAIKey, customBaseURL, customModelID, customKey, jevKey, geminiDecisionKey, groqKey
+        case anthropicKey, openAIKey, customBaseURL, customModelID, customKey, jevKey, geminiDecisionKey, groqKey, fishAudioKey
         case wakeWord, manualCommand, newBlockedApp, cdpPort
     }
 
@@ -21,13 +22,18 @@ public struct SettingsView: View {
     @State private var customKeyInput: String = ""
     @State private var jevKeyInput: String = ""
     @State private var geminiDecisionKeyInput: String = ""
+    @AppStorage(FishAudioSpeech.referenceKey) private var fishAudioReference = ""
+    @AppStorage(FishAudioSpeech.speedKey) private var fishAudioSpeed = FishAudioSpeech.defaultSpeed
+    @State private var fishAudioKeyInput = ""
+    @State private var fishAudioStatus = ""
+    @State private var showFishAudioConnection = false
     @State private var groqKeyInput: String = ""
     @State private var groqStatusNote: String = ""
     @State private var newBlockedAppInput: String = ""
     @State private var keyStatusNote: String = ""
     @State private var mcpCopiedNote: Bool = false
     @State private var manualCommand: String = ""
-    @State private var showAdvanced: Bool = false
+    @State private var selectedSettingsPage = "Voice"
     @State private var ollamaDetectedModels: [String] = []
     @State private var ollamaStatusNote: String = ""
     @State private var isDetectingOllama: Bool = false
@@ -35,34 +41,18 @@ public struct SettingsView: View {
     @State private var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
     @State private var launchAtLoginNote: String = ""
 
-    public init(
-        appState: AppState = .shared,
-        onOpenNotchBar: (() -> Void)? = nil,
-        onQuit: (() -> Void)? = nil
-    ) {
+    public init(appState: AppState = .shared) {
         self.appState = appState
-        self.onOpenNotchBar = onOpenNotchBar
-        self.onQuit = onQuit
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                headerRow
-                sessionBar
-                apiCard
-                voiceAndPrivacyCard
-                permissionsAndTestCard
-                advancedDisclosure
-            }
-            .padding(16)
-            .background(
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { dismissFocus() }
-            )
+        SettingsHost(container: self) { context in
+            settingsWindow(context)
         }
-        .frame(width: 444, height: 600)
+        .buttonStyle(SecondaryButtonStyle(compact: true))
+        .toggleStyle(FlatCheckboxToggleStyle())
+        .controlShape(.rounded)
+        .frame(minWidth: 670, minHeight: 470)
         .onAppear {
             appState.refreshKeychainStatus()
             appState.isEarlybirdAvailable = EarlybirdLocalSTT.isAvailableOnDisk()
@@ -83,6 +73,7 @@ public struct SettingsView: View {
             customKeyInput = ""
             jevKeyInput = ""
             geminiDecisionKeyInput = ""
+            fishAudioKeyInput = ""
             groqKeyInput = ""
             groqStatusNote = ""
             keyStatusNote = ""
@@ -100,6 +91,155 @@ public struct SettingsView: View {
         }
     }
 
+    public var settingsBody: some SettingsContent {
+        SettingsGroup("General", systemImage: "gearshape") {
+            generalCard.indexed("Startup", tags: ["launch at login"])
+            sessionBar.indexed("Session", tags: ["new session", "wake listening"])
+        }
+        SettingsGroup("Model & Keys", systemImage: "key") {
+            apiCard.indexed("Model & API Key", tags: ["OpenAI", "Anthropic", "Keychain", "reasoning"])
+        }
+        SettingsGroup("Voice", systemImage: "waveform") {
+            voiceReplyCard.indexed("Voice Reply", tags: ["speech speed", "Fish Audio", "Darian", "voice preview"])
+            listeningCard.indexed("Listening", tags: ["wake word", "voice engine", "Parakeet", "microphone"])
+        }
+        SettingsGroup("Privacy & Permissions", systemImage: "hand.raised") {
+            privacyCard.indexed("Local Privacy Shield", tags: ["background mode", "blocked apps", "redaction"])
+            permissionsAndTestCard.indexed("Permissions & Quick Command", tags: ["Accessibility", "Screen Recording", "microphone", "demo"])
+        }
+        SettingsGroup("Advanced", systemImage: "slider.horizontal.3") {
+            advancedOptions.indexed("Advanced & Activity Log", tags: ["MCP", "log", "Ollama", "custom endpoint", "launch at login", "shortcuts"])
+        }
+    }
+
+    private func settingsWindow(_ context: SettingsPresentationContext) -> some View {
+        let groups = context.nodes.compactMap { context.groupConfiguration(for: $0) }
+        let current = groups.first { $0.title == selectedSettingsPage } ?? groups.first
+
+        return HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 10) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .frame(width: 27, height: 27)
+                        .accessibilityHidden(true)
+                    Text("Benson")
+                        .font(.system(size: 17, weight: .semibold))
+                }
+                .padding(.horizontal, 8)
+
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .accessibilityHidden(true)
+                    TextField(
+                        "Search settings",
+                        text: context.searchText,
+                        prompt: Text("Search settings").foregroundStyle(.white.opacity(0.68))
+                    )
+                    .textFieldStyle(.plain)
+                    if context.isSearching {
+                        Button("Clear search", systemImage: "xmark.circle.fill") {
+                            context.searchText.wrappedValue = ""
+                            context.navigationPath.wrappedValue = NavigationPath()
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
+                    }
+                }
+                .font(.callout)
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+
+                VStack(spacing: 4) {
+                    ForEach(groups, id: \.id) { group in
+                        sidebarItem(group, context: context)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 22)
+            .frame(width: 202)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background {
+                LinearGradient(
+                    colors: [Color(red: 0.15, green: 0.19, blue: 0.27), Color(red: 0.09, green: 0.12, blue: 0.18)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            }
+
+            NavigationStack(path: context.navigationPath) {
+                if context.isSearching {
+                    settingsPage("Search Results") {
+                        if context.searchResults.isEmpty {
+                            ContentUnavailableView.search(text: context.searchText.wrappedValue)
+                        } else {
+                            context.searchContent
+                        }
+                    }
+                    .navigationDestination(for: SettingsGroupConfiguration.self) { group in
+                        settingsPage(group.title) { group.content }
+                    }
+                } else if let current {
+                    settingsPage(current.title) { current.content }
+                        .id(current.id)
+                }
+            }
+        }
+    }
+
+    private func sidebarItem(_ group: SettingsGroupConfiguration, context: SettingsPresentationContext) -> some View {
+        let selected = !context.isSearching && selectedSettingsPage == group.title
+        return Button {
+            selectedSettingsPage = group.title
+            context.searchText.wrappedValue = ""
+            context.navigationPath.wrappedValue = NavigationPath()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: group.systemImage ?? "gearshape")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 18)
+                    .foregroundStyle(selected ? Color(red: 0.64, green: 0.78, blue: 1) : .white.opacity(0.65))
+                Text(group.title)
+                    .font(.callout.weight(selected ? .semibold : .medium))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 35)
+            .background(.white.opacity(selected ? 0.13 : 0), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func settingsPage<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text(title).font(.system(size: 29, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                content()
+            }
+            .frame(maxWidth: 650, alignment: .leading)
+            .padding(.horizontal, 27)
+            .padding(.vertical, 22)
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .background {
+            if colorScheme == .dark {
+                Color(nsColor: .windowBackgroundColor)
+            } else {
+                Color(red: 0.962, green: 0.971, blue: 0.985)
+            }
+        }
+    }
+
     private func dismissFocus() {
         focusedField = nil
         NSApp.keyWindow?.makeFirstResponder(nil)
@@ -107,66 +247,35 @@ public struct SettingsView: View {
 
     // MARK: - Header
 
-    private var headerRow: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 9, height: 9)
-                .help(statusTooltip)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text("Benson")
-                        .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    if hasMonthlyUsageStats {
-                        Text("\(appState.monthlyUsageStats.formattedCost) / 30d · \(appState.monthlyUsageStats.cacheHitPercent)% cached")
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.07), in: Capsule())
-                            .help("Last 30 days: \(appState.monthlyUsageStats.formattedCost) · This session: \(appState.usageStats.formattedCost) · \(appState.monthlyUsageStats.cacheHitPercent)% prompt-cached")
-                    }
-                }
-                PopoverMemorySubtitleView(isSessionAwake: appState.isSessionAwake)
-            }
-            Spacer()
-
-            if let onOpenNotchBar {
-                Button(action: onOpenNotchBar) {
-                    Image(systemName: "rectangle.topthird.inset.filled")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Open Notch Command Bar (Option + Space)")
-            }
-
-            Toggle("", isOn: $appState.isWakeListeningEnabled)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .help("Toggle wake word listening")
-                .onChange(of: appState.isWakeListeningEnabled) { _, enabled in
-                    if enabled {
-                        WakeAndSTTManager.shared.startListening()
-                    } else {
-                        WakeAndSTTManager.shared.stopListening()
-                    }
-                }
-
-            Button("Quit") {
-                if let onQuit {
-                    onQuit()
-                } else {
-                    WakeAndSTTManager.shared.stopListening()
-                    AppState.shared.flushLogsNow()
-                    NSApplication.shared.terminate(nil)
+    private var generalCard: some View {
+        card("Startup") {
+            Toggle(isOn: Binding(
+                get: { launchAtLogin },
+                set: updateLaunchAtLogin
+            )) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Launch at Login")
+                        .font(.callout.weight(.semibold))
+                    Text(launchAtLoginNote.isEmpty ? "Start Benson automatically when you sign in to macOS" : launchAtLoginNote)
+                        .font(.caption)
+                        .foregroundStyle(launchAtLoginNote.isEmpty ? Color.secondary : Color.orange)
                 }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help("Quit Benson completely")
         }
+    }
+
+    private func updateLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            launchAtLoginNote = ""
+        } catch {
+            launchAtLoginNote = "Requires running Benson.app (approve in System Settings -> Login Items)"
+        }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 
     private var hasMonthlyUsageStats: Bool {
@@ -175,85 +284,40 @@ public struct SettingsView: View {
             || appState.monthlyUsageStats.totalEstimatedUSD > 0
     }
 
-    private var statusColor: Color {
-        if !appState.isWakeListeningEnabled { return .gray }
-        if !appState.permissions.microphone { return .orange }
-        switch appState.phase {
-        case .sleeping: return .green
-        case .listening: return .blue
-        case .thinking: return .purple
-        case .acting: return .blue
-        case .confirming: return .orange
-        case .error: return .red
-        }
-    }
-
-    private var statusTooltip: String {
-        if !appState.isWakeListeningEnabled { return "Wake word listening is off" }
-        if !appState.permissions.microphone { return "Microphone permission required" }
-        return ""
-    }
-
     // MARK: - Session Quick Bar
 
     private var sessionBar: some View {
         let turns = max(1, appState.sessionTurnCount / 2)
         let hasHistory = appState.sessionTurnCount > 0
-        return HStack(spacing: 8) {
-            Image(systemName: hasHistory ? "bubble.left.and.bubble.right.fill" : "sparkles")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(hasHistory ? Color.accentColor : Color.secondary)
-
-            Text(hasHistory
-                 ? "Session active · \(turns) \(turns == 1 ? "turn" : "turns")"
-                 : "Fresh session ready")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(hasHistory ? Color.primary : Color.secondary)
-                .lineLimit(1)
-
-            Spacer()
-
-            if !appState.drawings.isEmpty {
-                Button {
-                    appState.clearDrawings()
-                } label: {
-                    Label("Clear Drawings", systemImage: "eraser")
-                        .font(.caption.weight(.medium))
+        return card("Session") {
+            HStack(spacing: 10) {
+                Image(systemName: hasHistory ? "bubble.left.and.bubble.right" : "bubble")
+                    .foregroundStyle(Color.accent)
+                    .accessibilityHidden(true)
+                Text(hasHistory
+                     ? "Session active · \(turns) \(turns == 1 ? "turn" : "turns")"
+                     : "Fresh session ready")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 6)
+                if !appState.drawings.isEmpty {
+                    Button {
+                        appState.clearDrawings()
+                    } label: {
+                        Label("Clear Drawings", systemImage: "eraser")
+                    }
+                    .buttonStyle(SecondaryButtonStyle(compact: true))
+                    .help("Clear on-screen drawings")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("Clear on-screen drawings")
-            }
-
-            if hasHistory {
                 Button {
                     JarvisOrchestrator.shared.clearSession(showConfirmation: true)
                 } label: {
                     Label("New Session", systemImage: "arrow.counterclockwise")
-                        .font(.caption.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .help("Clear conversation context and start fresh (or say \"new session\")")
-            } else {
-                Button {
-                    JarvisOrchestrator.shared.clearSession(showConfirmation: true)
-                } label: {
-                    Label("New Session", systemImage: "arrow.counterclockwise")
-                        .font(.caption.weight(.semibold))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(SecondaryButtonStyle(compact: true, accent: hasHistory))
                 .help("Clear conversation context and start fresh (or say \"new session\")")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.7)
-        )
     }
 
     // MARK: - API Keys (BYOK)
@@ -279,12 +343,11 @@ public struct SettingsView: View {
                     .controlSize(.mini)
                 }
             } else {
-                Picker("Provider", selection: $appState.providerChoice) {
-                    Text("Anthropic (Recommended)").tag(LLMProviderChoice.anthropic)
-                    Text("OpenAI").tag(LLMProviderChoice.openAI)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                settingsSegments(
+                    "Provider",
+                    selection: $appState.providerChoice,
+                    options: [.anthropic, .openAI]
+                ) { $0 == .anthropic ? "Anthropic (Recommended)" : "OpenAI" }
                 .onChange(of: appState.providerChoice) { _, _ in
                     dismissFocus()
                 }
@@ -376,13 +439,12 @@ public struct SettingsView: View {
                 Text("Effort")
                     .font(.subheadline)
                     .frame(width: 84, alignment: .leading)
-                Picker("Effort", selection: $appState.reasoningEffort) {
-                    ForEach(ReasoningEffortLevel.allCases) { level in
-                        Text(level.shortLabel).tag(level)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                settingsSegments(
+                    "Effort",
+                    selection: $appState.reasoningEffort,
+                    options: ReasoningEffortLevel.allCases,
+                    label: \.shortLabel
+                )
             }
             .help("Reasoning/effort level (Lowest is fastest & cheapest; also controllable by voice)")
         }
@@ -412,15 +474,15 @@ public struct SettingsView: View {
                 }
                 Spacer()
                 Button("Remove", role: .destructive, action: onClear)
-                    .controlSize(.small)
+                    .buttonStyle(DestructiveButtonStyle(compact: true))
             } else {
                 SecureField(placeholder, text: input)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(CompactTextFieldStyle())
                     .autocorrectionDisabled()
                     .focused($focusedField, equals: field)
                     .onSubmit(onSave)
                 Button("Save", action: onSave)
-                    .controlSize(.small)
+                    .buttonStyle(PrimaryButtonStyle(compact: true))
                     .disabled(input.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
@@ -428,14 +490,24 @@ public struct SettingsView: View {
 
     // MARK: - Listening & Privacy
 
-    private var voiceAndPrivacyCard: some View {
-        card("Listening & Privacy") {
+    private var listeningCard: some View {
+        card("Listening") {
+            Toggle("Listen for wake word", isOn: $appState.isWakeListeningEnabled)
+                .toggleStyle(FlatSwitchToggleStyle(showsLabel: true))
+                .onChange(of: appState.isWakeListeningEnabled) { _, enabled in
+                    if enabled {
+                        WakeAndSTTManager.shared.startListening()
+                    } else {
+                        WakeAndSTTManager.shared.stopListening()
+                    }
+                }
+            Divider()
             HStack {
                 Text("Wake Word")
                     .font(.subheadline)
                 Spacer()
                 TextField("benson", text: $appState.wakeWord)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(CompactTextFieldStyle())
                     .frame(width: 120)
                     .focused($focusedField, equals: .wakeWord)
             }
@@ -444,24 +516,12 @@ public struct SettingsView: View {
 
             // Selectable voice transcription engine (persisted across launches)
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text("Voice Engine")
-                        .font(.subheadline)
-                        .frame(width: 84, alignment: .leading)
-                    Picker("Voice Engine", selection: $appState.sttMode) {
-                        Text(appState.isParakeetInstalled ? "Earlybird + Parakeet ($0)" : "Earlybird (Fast, $0)")
-                            .tag(STTProviderMode.earlybird)
-                        Text("Parakeet Ultra ($0, Best Offline)")
-                            .tag(STTProviderMode.parakeet)
-                        Text("Apple Speech ($0, Built-in)")
-                            .tag(STTProviderMode.appleLocal)
-                        Text("OpenAI Cloud (Accurate)")
-                            .tag(STTProviderMode.openAI)
-                        Text("Groq Whisper Turbo (Fast Cloud)")
-                            .tag(STTProviderMode.groq)
-                    }
-                    .labelsHidden()
-                }
+                settingsMenu(
+                    "Voice Engine",
+                    selection: $appState.sttMode,
+                    options: STTProviderMode.allCases,
+                    label: voiceEngineName
+                )
 
                 if appState.sttMode == .earlybird || appState.sttMode == .parakeet {
                     if appState.isParakeetDownloading {
@@ -486,7 +546,7 @@ public struct SettingsView: View {
                             Button("Remove", role: .destructive) {
                                 ParakeetLocalSTT.shared.removeDownloadedModel()
                             }
-                            .controlSize(.mini)
+                            .buttonStyle(DestructiveButtonStyle(compact: true))
                         }
                     } else {
                         HStack(spacing: 6) {
@@ -500,7 +560,7 @@ public struct SettingsView: View {
                             Button("Download") {
                                 ParakeetLocalSTT.shared.downloadModel()
                             }
-                            .controlSize(.mini)
+                            .buttonStyle(SecondaryButtonStyle(compact: true))
                         }
                         if !appState.parakeetStatusNote.isEmpty {
                             Text(appState.parakeetStatusNote)
@@ -564,45 +624,128 @@ public struct SettingsView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
+        }
+    }
+
+    private var voiceReplyCard: some View {
+        settingsPanel {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("Voice Reply")
-                        .font(.subheadline)
-                        .frame(width: 84, alignment: .leading)
-                    Picker("Voice Reply", selection: $appState.voiceReplyChoice) {
-                        ForEach(DarianVoiceChoice.allCases) { choice in
-                            Text(choice.displayName).tag(choice)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    if appState.voiceReplyChoice != .off {
-                        Button {
-                            DarianTTSPlayer.shared.speak(
-                                "Ready whenever you need me.",
-                                voice: appState.voiceReplyChoice
-                            )
-                        } label: {
-                            Image(systemName: "speaker.wave.2.fill")
-                                .font(.caption)
-                        }
-                        .controlSize(.small)
-                        .help("Preview \(appState.voiceReplyChoice.displayName) voice")
-                    }
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
                 }
-                if appState.voiceReplyChoice != .off && !DarianTTSPlayer.isInstalled(appState.voiceReplyChoice) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Optional Darian binaries are not bundled. Place them in Resources/Darian and rebuild to enable \(appState.voiceReplyChoice.displayName).")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                        if let url = URL(string: "https://github.com/AustinAWay/Darian-Voice") {
-                            Link("Get Darian", destination: url)
-                                .font(.caption2)
-                        }
+                Spacer(minLength: 12)
+                if appState.voiceReplyChoice != .off {
+                    Button {
+                        DarianTTSPlayer.shared.speak(
+                            "Ready whenever you need me.",
+                            voice: appState.voiceReplyChoice
+                        )
+                    } label: {
+                        Label("Play Preview", systemImage: "play.fill")
+                    }
+                    .buttonStyle(PrimaryButtonStyle(compact: true))
+                }
+            }
+            Divider()
+            settingsMenu(
+                "Voice Provider",
+                selection: $appState.voiceReplyChoice,
+                options: DarianVoiceChoice.allCases,
+                label: \.displayName
+            )
+
+            if appState.voiceReplyChoice == .fishAudio {
+                Divider()
+                HStack(spacing: 12) {
+                    Text("Speech Speed")
+                    Spacer(minLength: 8)
+                    BlissSlider(
+                        "Speech Speed",
+                        value: $fishAudioSpeed,
+                        in: FishAudioSpeech.speedRange,
+                        step: 0.05,
+                        valueLabel: { Text($0.formatted(.number.precision(.fractionLength(2))) + "×") }
+                    )
+                    .frame(maxWidth: 245)
+                }
+                Divider()
+                fishAudioConnection
+            } else if appState.voiceReplyChoice != .off && !DarianTTSPlayer.isInstalled(appState.voiceReplyChoice) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Optional Darian binaries are not bundled. Place them in Resources/Darian and rebuild to enable \(appState.voiceReplyChoice.displayName).")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    if let url = URL(string: "https://github.com/AustinAWay/Darian-Voice") {
+                        Link("Get Darian", destination: url)
+                            .font(.caption)
                     }
                 }
             }
+        }
+    }
 
+    private var fishAudioConnection: some View {
+        DisclosureGroup(isExpanded: $showFishAudioConnection) {
+            VStack(alignment: .leading, spacing: 10) {
+                LabeledContent("Voice ID") {
+                    TextField("Fish Audio voice ID", text: $fishAudioReference)
+                        .labelsHidden()
+                        .font(.system(.callout, design: .monospaced))
+                        .textFieldStyle(CompactTextFieldStyle())
+                }
+                keyRow(
+                    label: "API Key",
+                    placeholder: "Fish Audio API key",
+                    field: .fishAudioKey,
+                    isSaved: appState.hasFishAudioKey,
+                    input: $fishAudioKeyInput,
+                    onSave: {
+                        let status = KeychainStore.saveWithStatus(fishAudioKeyInput, for: .fishAudio)
+                        if status == errSecSuccess {
+                            fishAudioKeyInput = ""
+                            appState.refreshKeychainStatus()
+                            fishAudioStatus = ""
+                            dismissFocus()
+                        } else {
+                            fishAudioStatus = KeychainStore.describeError(status)
+                        }
+                    },
+                    onClear: {
+                        KeychainStore.delete(.fishAudio)
+                        appState.refreshKeychainStatus()
+                        fishAudioStatus = ""
+                    }
+                )
+                Text("Fish Audio receives reply text to generate speech.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if !fishAudioStatus.isEmpty {
+                    Text(fishAudioStatus).font(.caption).foregroundStyle(.orange)
+                }
+            }
+            .padding(.top, 8)
+        } label: {
+            HStack {
+                Text("Fish Audio Connection")
+                Spacer()
+                if appState.hasFishAudioKey && !fishAudioReference.isEmpty {
+                    Label("Configured", systemImage: "checkmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .onAppear {
+            if !appState.hasFishAudioKey || fishAudioReference.isEmpty {
+                showFishAudioConnection = true
+            }
+        }
+    }
+
+    private var privacyCard: some View {
+        card("Local Privacy Shield") {
             Toggle(isOn: $appState.backgroundModeEnabled) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Background Mode")
@@ -628,31 +771,25 @@ public struct SettingsView: View {
 
             if appState.enablePrivacyShield {
                 VStack(alignment: .leading, spacing: 6) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 5) {
-                            ForEach(appState.excludedAppNamesList(), id: \.self) { app in
-                                HStack(spacing: 3) {
+                    FlowLayout(spacing: 6, lineSpacing: 6) {
+                        ForEach(appState.excludedAppNamesList(), id: \.self) { app in
+                            Button {
+                                appState.removeExcludedApp(app)
+                            } label: {
+                                HStack(spacing: 5) {
                                     Text(app)
-                                        .font(.caption2.weight(.medium))
-                                    Button {
-                                        appState.removeExcludedApp(app)
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 8, weight: .bold))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .buttonStyle(.plain)
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8, weight: .semibold))
                                 }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.primary.opacity(0.07), in: Capsule())
                             }
+                            .buttonStyle(SmallPillButtonStyle(compact: true))
+                            .accessibilityLabel("Stop hiding \(app)")
                         }
                     }
 
                     HStack(spacing: 6) {
                         TextField("Hide another app (e.g. Banking, WhatsApp)", text: $newBlockedAppInput)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(CompactTextFieldStyle())
                             .font(.caption)
                             .focused($focusedField, equals: .newBlockedApp)
                             .onSubmit(addBlockedApp)
@@ -712,16 +849,17 @@ public struct SettingsView: View {
 
             HStack(spacing: 8) {
                 TextField("Command (or press Option+Space anywhere)", text: $manualCommand)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(CompactTextFieldStyle())
                     .focused($focusedField, equals: .manualCommand)
                     .onSubmit(runManual)
                 Button("Run", action: runManual)
-                    .controlSize(.small)
+                    .buttonStyle(PrimaryButtonStyle(compact: true))
+                    .disabled(manualCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if appState.phase == .acting || appState.phase == .thinking {
                     Button("Stop", role: .destructive) {
                         JarvisOrchestrator.shared.emergencyStop()
                     }
-                    .controlSize(.small)
+                    .buttonStyle(DestructiveButtonStyle(compact: true))
                 }
             }
 
@@ -738,7 +876,7 @@ public struct SettingsView: View {
                     Label("Try Demo", systemImage: "play.circle")
                         .font(.caption2.weight(.medium))
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(SecondaryButtonStyle(compact: true))
                 .controlSize(.mini)
                 .disabled(appState.phase != .sleeping || appState.pendingConfirmation != nil)
                 .help("Preview Benson's orb, hand-drawn overlay, and reply card offline (no API key or permissions needed)")
@@ -746,11 +884,8 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - Collapsible Advanced
-
-    private var advancedDisclosure: some View {
-        DisclosureGroup("Advanced & Activity Log", isExpanded: $showAdvanced) {
-            VStack(alignment: .leading, spacing: 10) {
+    private var advancedOptions: some View {
+        VStack(alignment: .leading, spacing: 10) {
                 // Optional Local / Custom Model Endpoint (Vercel AI Gateway / Ollama / LM Studio / MLX / OpenRouter)
                 Toggle("Use Local / Custom Endpoint (Vercel, Ollama, OpenRouter)", isOn: Binding(
                     get: { appState.providerChoice == .custom },
@@ -796,7 +931,7 @@ public struct SettingsView: View {
                                             ollamaStatusNote = "Selected Ollama model: \(model)"
                                         }
                                         .font(.caption2.weight(.medium))
-                                        .buttonStyle(.bordered)
+                                        .buttonStyle(SecondaryButtonStyle(compact: true))
                                         .controlSize(.mini)
                                     }
                                 }
@@ -810,14 +945,14 @@ public struct SettingsView: View {
                             Text("Base URL")
                                 .frame(width: 84, alignment: .leading)
                             TextField("http://localhost:11434/v1", text: $appState.customBaseURL)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(CompactTextFieldStyle())
                                 .focused($focusedField, equals: .customBaseURL)
                         }
                         HStack(spacing: 8) {
                             Text("Model ID")
                                 .frame(width: 84, alignment: .leading)
                             TextField("qwen2.5vl:7b", text: $appState.customModelID)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(CompactTextFieldStyle())
                                 .focused($focusedField, equals: .customModelID)
                         }
                         keyRow(
@@ -990,29 +1125,24 @@ public struct SettingsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 8) {
-                        Text("Push-to-Talk")
-                            .frame(width: 84, alignment: .leading)
-                        Picker("Push-to-Talk", selection: $appState.pushToTalkTrigger) {
-                            ForEach(PushToTalkTrigger.allCases) { trigger in
-                                Text(trigger.displayName).tag(trigger)
-                            }
-                        }
-                        .labelsHidden()
-                    }
+                    settingsMenu(
+                        "Push-to-Talk",
+                        selection: $appState.pushToTalkTrigger,
+                        options: PushToTalkTrigger.allCases,
+                        label: \.displayName
+                    )
                     if appState.pushToTalkTrigger != .off {
                         HStack(spacing: 8) {
                             Text("PTT Mode")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .frame(width: 84, alignment: .leading)
-                            Picker("PTT Mode", selection: $appState.pushToTalkMode) {
-                                ForEach(PushToTalkMode.allCases) { mode in
-                                    Text(mode.displayName).tag(mode)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
+                            settingsSegments(
+                                "PTT Mode",
+                                selection: $appState.pushToTalkMode,
+                                options: PushToTalkMode.allCases,
+                                label: \.displayName
+                            )
                         }
                     }
                 }
@@ -1052,7 +1182,7 @@ public struct SettingsView: View {
                     }
                     if appState.enableBrowserCDP {
                         TextField("9222", value: $appState.cdpPort, format: .number)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(CompactTextFieldStyle())
                             .frame(width: 60)
                             .focused($focusedField, equals: .cdpPort)
                             .help("Local debugging port (default 9222)")
@@ -1067,31 +1197,6 @@ public struct SettingsView: View {
                     }
                 }
 
-                Toggle(isOn: Binding(
-                    get: { launchAtLogin },
-                    set: { enabled in
-                        do {
-                            if enabled {
-                                try SMAppService.mainApp.register()
-                            } else {
-                                try SMAppService.mainApp.unregister()
-                            }
-                            launchAtLogin = (SMAppService.mainApp.status == .enabled)
-                            launchAtLoginNote = ""
-                        } catch {
-                            launchAtLogin = (SMAppService.mainApp.status == .enabled)
-                            launchAtLoginNote = "Requires running Benson.app (approve in System Settings -> Login Items)"
-                        }
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Launch at Login")
-                        Text(launchAtLoginNote.isEmpty ? "Start Benson automatically when you sign in to macOS" : launchAtLoginNote)
-                            .font(.caption2)
-                            .foregroundStyle(launchAtLoginNote.isEmpty ? Color.secondary : Color.orange)
-                    }
-                }
-
                 // C17a: Stealth on Screen Share
                 Toggle(isOn: $appState.stealthOnScreenShare) {
                     VStack(alignment: .leading, spacing: 1) {
@@ -1103,26 +1208,18 @@ public struct SettingsView: View {
                 }
 
                 // C17b: Configurable Hotkeys
-                HStack(spacing: 8) {
-                    Text("Notch Bar")
-                        .frame(width: 84, alignment: .leading)
-                    Picker("Notch Bar Hotkey", selection: $appState.notchBarHotkey) {
-                        ForEach(NotchBarHotkey.allCases) { hk in
-                            Text(hk.displayName).tag(hk)
-                        }
-                    }
-                    .labelsHidden()
-                }
-                HStack(spacing: 8) {
-                    Text("Abort Key")
-                        .frame(width: 84, alignment: .leading)
-                    Picker("Abort Hotkey", selection: $appState.abortHotkey) {
-                        ForEach(AbortHotkey.allCases) { hk in
-                            Text(hk.displayName).tag(hk)
-                        }
-                    }
-                    .labelsHidden()
-                }
+                settingsMenu(
+                    "Notch Bar Hotkey",
+                    selection: $appState.notchBarHotkey,
+                    options: NotchBarHotkey.allCases,
+                    label: \.displayName
+                )
+                settingsMenu(
+                    "Abort Hotkey",
+                    selection: $appState.abortHotkey,
+                    options: AbortHotkey.allCases,
+                    label: \.displayName
+                )
 
                 // C9: Opt-In On-Device System Audio Ear (default OFF, RAM-only, strictly on-demand!)
                 VStack(alignment: .leading, spacing: 6) {
@@ -1140,15 +1237,11 @@ public struct SettingsView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .frame(width: 52, alignment: .leading)
-                            Picker("Buffer Duration", selection: $appState.systemAudioBufferSeconds) {
-                                Text("30s").tag(30)
-                                Text("60s").tag(60)
-                                Text("90s").tag(90)
-                                Text("120s").tag(120)
-                                Text("180s").tag(180)
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
+                            settingsSegments(
+                                "Buffer Duration",
+                                selection: $appState.systemAudioBufferSeconds,
+                                options: [30, 60, 90, 120, 180]
+                            ) { "\($0)s" }
                         }
                     }
                 }
@@ -1227,40 +1320,91 @@ public struct SettingsView: View {
                         .padding(8)
                         .background(Color.black.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                 }
-            }
-            .padding(.top, 8)
-            .font(.subheadline)
         }
-        .font(.subheadline.weight(.medium))
+        .font(.subheadline)
     }
 
     // MARK: - Helpers
 
-    private func card<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+    private func settingsSegments<Option: Hashable>(
+        _ title: String,
+        selection: Binding<Option>,
+        options: [Option],
+        label: @escaping (Option) -> String
+    ) -> some View {
+        SegmentedPills(options: options, selection: selection, fillsWidth: true, title: label)
+            .accessibilityLabel(title)
+    }
+
+    private func voiceEngineName(_ mode: STTProviderMode) -> String {
+        switch mode {
+        case .earlybird: return appState.isParakeetInstalled ? "Earlybird + Parakeet ($0)" : "Earlybird (Fast, $0)"
+        case .parakeet: return "Parakeet Ultra ($0, Best Offline)"
+        case .appleLocal: return "Apple Speech ($0, Built-in)"
+        case .openAI: return "OpenAI Cloud (Accurate)"
+        case .groq: return "Groq Whisper Turbo (Fast Cloud)"
+        }
+    }
+
+    private func settingsMenu<Option: Hashable>(
+        _ title: String,
+        selection: Binding<Option>,
+        options: [Option],
+        label: @escaping (Option) -> String
+    ) -> some View {
+        HStack(spacing: 14) {
             Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Spacer(minLength: 0)
+            FloatingMenuPicker(
+                title,
+                selection: Binding(
+                    get: { label(selection.wrappedValue) },
+                    set: { title in
+                        if let option = options.first(where: { label($0) == title }) {
+                            selection.wrappedValue = option
+                        }
+                    }
+                ),
+                options: options,
+                optionTitle: label,
+                showsTitle: false
+            )
+        }
+    }
+
+    private func card<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        settingsPanel {
+            Text(title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Divider()
             content()
         }
-        .padding(11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func settingsPanel<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 13, content: content)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.background, in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
     }
 
     private func permButton(_ title: String, ok: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
+            Label {
+                Text(title)
+            } icon: {
                 Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                     .foregroundStyle(ok ? .green : .orange)
-                Text(title)
-                    .font(.caption.weight(.medium))
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color.primary.opacity(0.06), in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SecondaryButtonStyle(compact: true))
         .help(ok ? "\(title) granted" : "Click to grant \(title)")
     }
 
@@ -1302,7 +1446,7 @@ public struct SettingsView: View {
             dismissFocus()
         }
         .font(.caption2.weight(isSelected ? .semibold : .medium))
-        .buttonStyle(.bordered)
+        .buttonStyle(SecondaryButtonStyle(compact: true))
         .tint(isSelected ? Color.accentColor : nil)
         .controlSize(.mini)
     }
@@ -1381,18 +1525,6 @@ public struct SettingsView: View {
             InputInjector.shared.startHardwareMonitor()
         }
         appState.refreshMemoryUsage()
-    }
-}
-
-/// Isolated popover subtitle observing `PopoverMetricsState` so RAM updates never re-diff the entire SettingsView.
-private struct PopoverMemorySubtitleView: View {
-    let isSessionAwake: Bool
-    @ObservedObject private var metrics = PopoverMetricsState.shared
-
-    var body: some View {
-        Text("\(isSessionAwake ? "Active Session" : "Standby") · \(metrics.memoryMB) MB RAM")
-            .font(.caption)
-            .foregroundStyle(.secondary)
     }
 }
 
