@@ -5,6 +5,23 @@ import XCTest
 
 final class Tier3Tests: XCTestCase {
 
+    func testReplyClearsSpeakingControlsAndExpandedPanels() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        for height: CGFloat in [52, 92, 146, 250] {
+            let status = CGRect(x: 536, y: 40, width: 368, height: height)
+            for size in [CGSize(width: 120, height: 42), CGSize(width: 350, height: 360)] {
+                let proposed = CGPoint(x: 720, y: 58 + size.height / 2)
+                let result = HUDOverlayController.avoidingStatus(proposed, cardSize: size, screen: screen, status: status)
+                XCTAssertEqual(result.y - size.height / 2, status.maxY + 12)
+                XCTAssertEqual(result.x, proposed.x)
+                XCTAssertEqual(HUDOverlayController.avoidingStatus(proposed, cardSize: size, screen: screen, status: nil), proposed)
+                XCTAssertEqual(HUDOverlayController.avoidingStatus(proposed, cardSize: size, screen: screen.offsetBy(dx: 1440, dy: 0), status: status), proposed)
+                let side = CGPoint(x: 200, y: proposed.y)
+                XCTAssertEqual(HUDOverlayController.avoidingStatus(side, cardSize: size, screen: screen, status: status), side)
+            }
+        }
+    }
+
     // MARK: - HUDCanvasView.clampedReplyCenter & Layout
 
     func testClampedReplyCenterPrefersRightMarginAndStaysInBounds() {

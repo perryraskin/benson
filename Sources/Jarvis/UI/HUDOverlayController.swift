@@ -94,29 +94,17 @@ public final class HUDOverlayController {
         // so text-only replies never wake a full-screen 5K backing store or block clicks elsewhere.
         appState.$drawings
             .combineLatest(appState.$replyText, appState.$replyAnchorPoint, appState.$pendingConfirmation)
-            .combineLatest(GuideModeController.shared.$activeSteps, GuideModeController.shared.$currentStepIndex)
-            .sink { [weak self] replyState, steps, stepIdx in
+            .combineLatest(StatusPillController.shared.$reservedFrame)
+            .sink { [weak self] replyState, statusFrame in
                 let (drawings, replyText, replyAnchor, pendingConfirm) = replyState
-                let guideActive = !steps.isEmpty && stepIdx >= 0 && stepIdx < steps.count
                 self?.syncReplyPanel(
                     appState: appState,
                     drawings: drawings,
                     replyText: replyText,
                     replyAnchor: replyAnchor,
                     pendingConfirm: pendingConfirm,
-                    guideActive: guideActive
+                    statusFrame: statusFrame
                 )
-            }
-            .store(in: &cancellables)
-
-        appState.$phase
-            .combineLatest(appState.$isScreenRecording, appState.$screenRecordingCountdown, appState.$canUndoLastTask)
-            .combineLatest(appState.$backgroundPiPThumbnail)
-            .dropFirst()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _, _ in
-                guard let self, appState.replyText != nil else { return }
-                self.syncReplyPanelFromCurrentState(appState: appState)
             }
             .store(in: &cancellables)
 
@@ -465,8 +453,18 @@ public final class HUDOverlayController {
             replyText: appState.replyText,
             replyAnchor: appState.replyAnchorPoint,
             pendingConfirm: appState.pendingConfirmation,
-            guideActive: GuideModeController.shared.isActive
+            statusFrame: StatusPillController.shared.reservedFrame
         )
+    }
+
+    nonisolated static func avoidingStatus(_ center: CGPoint, cardSize: CGSize, screen: CGRect, status: CGRect?) -> CGPoint {
+        guard let status, screen.intersects(status) else { return center }
+        let card = CGRect(x: screen.minX + center.x - cardSize.width / 2,
+                          y: screen.minY + center.y - cardSize.height / 2,
+                          width: cardSize.width, height: cardSize.height)
+        let clearance = status.insetBy(dx: -12, dy: -12)
+        guard clearance.intersects(card) else { return center }
+        return CGPoint(x: center.x, y: clearance.maxY - screen.minY + cardSize.height / 2)
     }
 
     private func contextualReplyPosition(
@@ -504,7 +502,7 @@ public final class HUDOverlayController {
         replyText: String?,
         replyAnchor: CGPoint?,
         pendingConfirm: PendingConfirmation?,
-        guideActive: Bool
+        statusFrame: CGRect?
     ) {
         let hasReply = (pendingConfirm == nil) && !(replyText?.isEmpty ?? true)
         let targetEntry: ScreenPanelEntry?
@@ -568,21 +566,13 @@ public final class HUDOverlayController {
             ? measuredReplyCardSize
             : CGSize(width: Self.replyMaxCardWidth, height: 96)
 
-        let localCenter: CGPoint
+        let proposed: CGPoint
         if isAnchoredOnTarget, let anchor = replyAnchor {
-            localCenter = contextualReplyPosition(for: anchor, in: entry, drawings: drawings, cardSize: cardSize)
+            proposed = contextualReplyPosition(for: anchor, in: entry, drawings: drawings, cardSize: cardSize)
         } else {
-            let statusActive = HUDCanvasView.isStatusWidgetActive(appState: appState, guideActive: guideActive)
-            let desiredTop = HUDCanvasView.topReplyOffset(
-                notchHeight: entry.notchHeight,
-                statusWidgetActive: statusActive,
-                hasBackgroundPiP: appState.backgroundPiPThumbnail != nil
-            )
-            let minTop = max(entry.notchHeight, 26) + 20
-            let maxTop = max(minTop, entry.cgFrame.height - HUDCanvasView.replyBottomSafe - cardSize.height)
-            let localTop = min(desiredTop, maxTop)
-            localCenter = CGPoint(x: entry.cgFrame.width * 0.5, y: localTop + cardSize.height * 0.5)
+            proposed = CGPoint(x: entry.cgFrame.width / 2, y: max(entry.notchHeight, 26) + 20 + cardSize.height / 2)
         }
+        let localCenter = Self.avoidingStatus(proposed, cardSize: cardSize, screen: entry.cgFrame, status: statusFrame)
 
         let primaryH = primaryScreenHeight > 0
             ? primaryScreenHeight
@@ -854,41 +844,6 @@ public struct HUDCanvasView: View {
     }
 
     public nonisolated static let replyBottomSafe: CGFloat = 72
-
-    static func isStatusWidgetActive(appState: AppState, guideActive: Bool) -> Bool {
-        appState.phase == .listening
-            || appState.phase == .thinking
-            || appState.phase == .acting
-            || appState.phase == .confirming
-            || appState.isScreenRecording
-            || (appState.screenRecordingCountdown ?? 0) > 0
-            || appState.canUndoLastTask
-            || guideActive
-    }
-
-    public nonisolated static func topReplyOffset(
-        notchHeight: CGFloat,
-        statusWidgetActive: Bool,
-        hasBackgroundPiP: Bool
-    ) -> CGFloat {
-        let notch = max(notchHeight, 26)
-        if statusWidgetActive {
-            return notch + (hasBackgroundPiP ? 248 : 112)
-        }
-        return notch + 20
-    }
-
-    private var statusWidgetActive: Bool {
-        Self.isStatusWidgetActive(appState: appState, guideActive: GuideModeController.shared.isActive)
-    }
-
-    private var topReplyOffset: CGFloat {
-        Self.topReplyOffset(
-            notchHeight: notchHeight,
-            statusWidgetActive: statusWidgetActive,
-            hasBackgroundPiP: appState.backgroundPiPThumbnail != nil
-        )
-    }
 
     public var body: some View {
         let localDrawings = drawingsForThisScreen

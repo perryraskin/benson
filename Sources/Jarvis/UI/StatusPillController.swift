@@ -34,6 +34,7 @@ private final class StatusPillVisibilityState: ObservableObject {
 public final class StatusPillController {
     public static let shared = StatusPillController()
 
+    @Published private(set) var reservedFrame: CGRect?
     private var panel: StatusPillPanel?
     private let visibilityState = StatusPillVisibilityState()
     private var cancellables: Set<AnyCancellable> = []
@@ -229,6 +230,7 @@ public final class StatusPillController {
         visibilityState.isPresented = false
         visibilityState.isVisible = false
         panel?.orderOut(nil)
+        reservedFrame = nil
         AccessibilityEngine.setConfirmationCardVisible(false)
     }
 
@@ -273,6 +275,7 @@ public final class StatusPillController {
             presentTask?.cancel()
             presentTask = nil
             guard let panel, panel.isVisible else {
+                reservedFrame = nil
                 hideDebounceTask?.cancel()
                 hideDebounceTask = nil
                 if visibilityState.isPresented { visibilityState.isPresented = false }
@@ -305,6 +308,7 @@ public final class StatusPillController {
                 self.hideDebounceTask = nil
                 self.visibilityState.isVisible = false
                 self.panel?.orderOut(nil)
+                self.reservedFrame = nil
                 AccessibilityEngine.setConfirmationCardVisible(false)
             }
             return
@@ -339,6 +343,8 @@ public final class StatusPillController {
             existing.setFrame(frame, display: true)
         }
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let occupied = CGRect(x: frame.minX, y: screen.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
+        if reservedFrame != occupied { reservedFrame = occupied }
         if !existing.isVisible && !isTemporarilyDodged {
             if reduceMotion {
                 visibilityState.isPresented = true
