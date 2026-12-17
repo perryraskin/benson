@@ -61,7 +61,11 @@ open build/Benson.app
 3. Grant **Microphone**, **Accessibility**, and **Screen Recording** permissions.
 4. Say **"Benson, open YouTube"** or press **`Option + Space`** to type.
 
-> Tip: Create a self-signed code-signing certificate named `Benson Local Dev` in Keychain Access so `./scripts/build_app.sh` preserves macOS Accessibility, Screen Recording, and Keychain permissions across rebuilds. Without it, ad-hoc signing asks you to re-grant permissions after updates.
+### Keychain access (source builds after 0.5.3)
+
+Benson checks saved keys silently at startup, during New Session, and when handling commands. A locked key stays in Keychain. Open **Settings > Model & Keys** or **Voice > Fish Audio Connection** and click **Authorize** beside a locked key. macOS may ask for permission when you authorize, save, or remove a key. Enter your password only in the macOS dialog.
+
+Keep the same signing certificate across local builds. The build script recognizes a certificate named `Benson Local Dev`. Reusing its name with a new certificate creates a different signing identity.
 
 For Fish Audio, open **Voice**, choose **Fish Audio**, then add your voice reference ID and API key under **Fish Audio Connection**. Adjust **Speech Speed** and use **Play Preview** to hear the result. Benson stores the key in macOS Keychain and sends reply text to Fish Audio for synthesis.
 

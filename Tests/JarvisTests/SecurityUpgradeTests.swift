@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import XCTest
 @testable import JarvisCore
 
@@ -13,6 +14,45 @@ private final class SendableHandlePair: @unchecked Sendable {
 }
 
 final class SecurityUpgradeTests: XCTestCase {
+
+    func testAutomaticKeychainReadsCannotPrompt() {
+        for secret in [false, true] {
+            for account in KeychainStore.Account.allCases {
+                var before: DarwinBoolean = false
+                XCTAssertEqual(SecKeychainGetUserInteractionAllowed(&before), errSecSuccess)
+                var calls = 0
+                let (status, value) = KeychainStore.read(account, secret: secret, interactive: false) { query, _ in
+                    calls += 1
+                    var allowed: DarwinBoolean = true
+                    XCTAssertEqual(SecKeychainGetUserInteractionAllowed(&allowed), errSecSuccess)
+                    XCTAssertFalse(allowed.boolValue)
+                    XCTAssertEqual(query[kSecUseAuthenticationUI as String] as? String, kSecUseAuthenticationUIFail as String)
+                    XCTAssertEqual(query[kSecReturnData as String] as? Bool, secret)
+                    return errSecInteractionNotAllowed
+                }
+                XCTAssertNil(value)
+                XCTAssertEqual(status, errSecInteractionNotAllowed)
+                XCTAssertEqual(calls, 1)
+                var after: DarwinBoolean = false
+                XCTAssertEqual(SecKeychainGetUserInteractionAllowed(&after), errSecSuccess)
+                XCTAssertEqual(before.boolValue, after.boolValue)
+            }
+        }
+    }
+
+    func testLegacyKeychainFallbackOnlyAfterMissingItem() {
+        var calls = 0
+        let (status, value) = KeychainStore.read(.fishAudio, secret: true, interactive: false) { query, data in
+            calls += 1
+            XCTAssertNotNil(query[kSecUseAuthenticationUI as String])
+            if calls == 1 { return errSecItemNotFound }
+            data = Data("fixture".utf8) as NSData
+            return errSecSuccess
+        }
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(status, errSecSuccess)
+        XCTAssertEqual(value, "fixture")
+    }
 
     private func makeStep(
         op: String,

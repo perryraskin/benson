@@ -30,6 +30,7 @@ public struct SettingsView: SettingsContainer {
     @State private var groqKeyInput: String = ""
     @State private var groqStatusNote: String = ""
     @State private var newBlockedAppInput: String = ""
+    @State private var lockedKeys: Set<KeychainStore.Account> = []
     @State private var keyStatusNote: String = ""
     @State private var mcpCopiedNote: Bool = false
     @State private var manualCommand: String = ""
@@ -415,7 +416,7 @@ public struct SettingsView: SettingsContainer {
                         label: "OpenAI",
                         placeholder: "sk-...",
                         field: .openAIKey,
-                        isSaved: appState.hasOpenAIKey,
+                        account: .openAI, isSaved: appState.hasOpenAIKey,
                         input: $openAIInput,
                         onSave: {
                             let status = KeychainStore.saveWithStatus(openAIInput, for: .openAI)
@@ -451,7 +452,7 @@ public struct SettingsView: SettingsContainer {
                         label: "Anthropic",
                         placeholder: "sk-ant-...",
                         field: .anthropicKey,
-                        isSaved: appState.hasAnthropicKey,
+                        account: .anthropic, isSaved: appState.hasAnthropicKey,
                         input: $anthropicInput,
                         onSave: {
                             let status = KeychainStore.saveWithStatus(anthropicInput, for: .anthropic)
@@ -501,6 +502,7 @@ public struct SettingsView: SettingsContainer {
         label: String,
         placeholder: String,
         field: FocusField,
+        account: KeychainStore.Account,
         isSaved: Bool,
         input: Binding<String>,
         onSave: @escaping () -> Void,
@@ -512,10 +514,17 @@ public struct SettingsView: SettingsContainer {
                 .frame(width: 84, alignment: .leading)
 
             if isSaved && input.wrappedValue.isEmpty {
-                HStack(spacing: 5) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                    Text("Saved in Keychain")
+                if lockedKeys.contains(account) {
+                    Label("Locked", systemImage: "lock.fill").foregroundStyle(.secondary)
+                    Button("Authorize") {
+                        if KeychainStore.authorize(account) {
+                            lockedKeys.remove(account)
+                            appState.refreshKeychainStatus()
+                        }
+                    }
+                    .help("Ask macOS for permission to read this saved key")
+                } else {
+                    Label("Saved in Keychain", systemImage: "checkmark.circle.fill")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -531,6 +540,13 @@ public struct SettingsView: SettingsContainer {
                 Button("Save", action: onSave)
                     .buttonStyle(PrimaryButtonStyle(compact: true))
                     .disabled(input.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .task(id: isSaved ? account : nil) {
+            if isSaved && KeychainStore.load(account) == nil {
+                lockedKeys.insert(account)
+            } else {
+                lockedKeys.remove(account)
             }
         }
     }
@@ -652,7 +668,7 @@ public struct SettingsView: SettingsContainer {
                         label: "Groq Key",
                         placeholder: "gsk_... (whisper-large-v3-turbo)",
                         field: .groqKey,
-                        isSaved: appState.hasGroqKey,
+                        account: .groq, isSaved: appState.hasGroqKey,
                         input: $groqKeyInput,
                         onSave: {
                             let status = KeychainStore.saveWithStatus(groqKeyInput, for: .groq)
@@ -763,7 +779,7 @@ public struct SettingsView: SettingsContainer {
                     label: "API Key",
                     placeholder: "Fish Audio API key",
                     field: .fishAudioKey,
-                    isSaved: appState.hasFishAudioKey,
+                    account: .fishAudio, isSaved: appState.hasFishAudioKey,
                     input: $fishAudioKeyInput,
                     onSave: {
                         let status = KeychainStore.saveWithStatus(fishAudioKeyInput, for: .fishAudio)
@@ -1023,7 +1039,7 @@ public struct SettingsView: SettingsContainer {
                             label: "API Key",
                             placeholder: "Required for cloud; optional for localhost",
                             field: .customKey,
-                            isSaved: appState.hasCustomKey,
+                            account: .custom, isSaved: appState.hasCustomKey,
                             input: $customKeyInput,
                             onSave: {
                                 let status = KeychainStore.saveWithStatus(customKeyInput, for: .custom)
@@ -1059,7 +1075,7 @@ public struct SettingsView: SettingsContainer {
                             label: "Gemini Dec 2",
                             placeholder: "Optional Google AI Studio key",
                             field: .geminiDecisionKey,
-                            isSaved: appState.hasGeminiDecisionKey,
+                            account: .geminiDecision, isSaved: appState.hasGeminiDecisionKey,
                             input: $geminiDecisionKeyInput,
                             onSave: {
                                 let status = KeychainStore.saveWithStatus(geminiDecisionKeyInput, for: .geminiDecision)
@@ -1092,7 +1108,7 @@ public struct SettingsView: SettingsContainer {
                             label: "Jev Turbo",
                             placeholder: "Optional TypeSafe Jev key",
                             field: .jevKey,
-                            isSaved: appState.hasJevKey,
+                            account: .jev, isSaved: appState.hasJevKey,
                             input: $jevKeyInput,
                             onSave: {
                                 let status = KeychainStore.saveWithStatus(jevKeyInput, for: .jev)

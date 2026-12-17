@@ -4,22 +4,11 @@ import Security
 /// Thread-safe macOS Keychain storage for BYOK API keys (never stored in plaintext on disk),
 /// with an in-memory read-through cache invalidated on `save`/`delete` to eliminate per-turn Keychain IPC overhead.
 public enum KeychainStore {
-    private final class CacheBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var values: [Account: String?] = [:]
-
-        func get(_ account: Account) -> String?? {
-            lock.withLock { values[account] }
-        }
-
-        func set(_ account: Account, value: String?) {
-            lock.withLock { values[account] = .some(value) }
-        }
-    }
+    private static let access = NSLock()
+    nonisolated(unsafe) private static var values: [Account: String?] = [:]
 
     private static let service = "com.kenveroworks.benson.byok"
     private static let legacyService = "com.jarvis.desktop.byok"
-    private static let cache = CacheBox()
 
     public enum Account: String, CaseIterable, Sendable {
         case openAI = "openai_api_key"
@@ -42,6 +31,8 @@ public enum KeychainStore {
         if trimmed.isEmpty {
             return deleteWithStatus(account)
         }
+        access.lock()
+        defer { access.unlock() }
         guard let data = trimmed.data(using: .utf8) else { return errSecParam }
 
         let baseQuery: [String: Any] = [
@@ -56,7 +47,7 @@ public enum KeychainStore {
         ]
         let updateStatus = SecItemUpdate(baseQuery as CFDictionary, updateAttributes as CFDictionary)
         if updateStatus == errSecSuccess {
-            cache.set(account, value: trimmed)
+            values[account] = trimmed
             return errSecSuccess
         }
         guard updateStatus == errSecItemNotFound else {
@@ -68,7 +59,7 @@ public enum KeychainStore {
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         if addStatus == errSecSuccess {
-            cache.set(account, value: trimmed)
+            values[account] = trimmed
         }
         return addStatus
     }
@@ -76,7 +67,7 @@ public enum KeychainStore {
     public static func describeError(_ status: OSStatus) -> String {
         switch status {
         case errSecAuthFailed:
-            return "Keychain denied access (click Always Allow or rebuild with Benson Local Dev cert)"
+            return "Keychain denied access. Use Authorize in Benson Settings."
         case errSecUserCanceled:
             return "Keychain prompt canceled"
         case errSecDuplicateItem:
@@ -94,56 +85,72 @@ public enum KeychainStore {
         }
     }
 
-    /// Check whether a key is stored in Keychain WITHOUT decrypting or loading the secret into memory.
-    public static func exists(_ account: Account) -> Bool {
-        if let cached = cache.get(account) {
-            return cached != nil
-        }
-        for svc in [service, legacyService] {
-            let query: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: svc,
-                kSecAttrAccount as String: account.rawValue,
-                kSecReturnData as String: false,
-                kSecMatchLimit as String: kSecMatchLimitOne
-            ]
-            if SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess {
-                return true
-            }
-        }
-        return false
+    static func withoutInteraction(_ operation: () -> OSStatus) -> OSStatus {
+        var previous: DarwinBoolean = false
+        let status = SecKeychainGetUserInteractionAllowed(&previous)
+        guard status == errSecSuccess else { return status }
+        let disabled = SecKeychainSetUserInteractionAllowed(false)
+        guard disabled == errSecSuccess else { return disabled }
+        defer { SecKeychainSetUserInteractionAllowed(previous.boolValue) }
+        return operation()
     }
 
-    public static func load(_ account: Account) -> String? {
-        if let cached = cache.get(account) {
-            return cached
-        }
-        var loaded: String? = nil
-        var allNotFound = true
+    static func read(_ account: Account, secret: Bool, interactive: Bool,
+                     copy: ([String: Any], inout AnyObject?) -> OSStatus) -> (OSStatus, String?) {
         for svc in [service, legacyService] {
-            let query: [String: Any] = [
+            var query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: svc,
                 kSecAttrAccount as String: account.rawValue,
-                kSecReturnData as String: true,
+                kSecReturnData as String: secret,
                 kSecMatchLimit as String: kSecMatchLimitOne
             ]
             var result: AnyObject?
-            let status = SecItemCopyMatching(query as CFDictionary, &result)
-            if status == errSecSuccess,
-               let data = result as? Data,
-               let str = String(data: data, encoding: .utf8),
-               !str.isEmpty {
-                loaded = str
-                break
-            } else if status != errSecItemNotFound {
-                allNotFound = false
+            let status: OSStatus
+            if interactive {
+                status = copy(query, &result)
+            } else {
+                query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+                status = withoutInteraction { copy(query, &result) }
             }
+            if status == errSecItemNotFound { continue }
+            guard status == errSecSuccess, secret else { return (status, nil) }
+            guard let data = result as? Data, let value = String(data: data, encoding: .utf8),
+                  !value.isEmpty else { return (errSecDecode, nil) }
+            return (status, value)
         }
-        if loaded != nil || allNotFound {
-            cache.set(account, value: loaded)
+        return (errSecItemNotFound, nil)
+    }
+
+    public static func exists(_ account: Account) -> Bool {
+        access.withLock {
+            if let cached = values[account] { return cached != nil }
+            let (status, _) = read(account, secret: false, interactive: false) { query, _ in
+                SecItemCopyMatching(query as CFDictionary, nil)
+            }
+            return status == errSecSuccess || status == errSecInteractionNotAllowed || status == errSecAuthFailed
         }
-        return loaded
+    }
+
+    public static func load(_ account: Account) -> String? {
+        fetch(account, interactive: false)
+    }
+
+    @MainActor static func authorize(_ account: Account) -> Bool {
+        fetch(account, interactive: true) != nil
+    }
+
+    private static func fetch(_ account: Account, interactive: Bool) -> String? {
+        access.withLock {
+            if let cached = values[account], !interactive || cached != nil { return cached }
+            let (status, value) = read(account, secret: true, interactive: interactive) { query, result in
+                SecItemCopyMatching(query as CFDictionary, &result)
+            }
+            if status == errSecSuccess || status == errSecItemNotFound {
+                values[account] = .some(value)
+            }
+            return value
+        }
     }
 
     @discardableResult
@@ -152,6 +159,8 @@ public enum KeychainStore {
     }
 
     private static func deleteWithStatus(_ account: Account) -> OSStatus {
+        access.lock()
+        defer { access.unlock() }
         var firstError: OSStatus = errSecSuccess
         for svc in [service, legacyService] {
             let query: [String: Any] = [
@@ -165,7 +174,7 @@ public enum KeychainStore {
             }
         }
         if firstError == errSecSuccess {
-            cache.set(account, value: nil)
+            values[account] = .some(nil)
         }
         return firstError
     }

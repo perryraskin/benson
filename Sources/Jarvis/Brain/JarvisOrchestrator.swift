@@ -1637,9 +1637,9 @@ public final class JarvisOrchestrator {
             cancelDraftIfUnused()
             state.phase = .error
             state.showReply(
-                "No API key saved. Click Benson in the menu bar to add Anthropic or OpenAI.",
+                "Open Model & Keys to authorize a locked key or add an API key.",
                 autoHideAfter: 5.0,
-                actionLabel: "Add Key"
+                actionLabel: "Model & Keys"
             ) {
                 PopoverMetricsState.shared.onRequestOpenSettingsPopover?()
             }
@@ -5728,14 +5728,11 @@ public final class JarvisOrchestrator {
 
     private func resolveProviderRoute() -> ProviderRoute? {
         let state = AppState.shared
-        let oaKey = KeychainStore.load(.openAI)
-        let anKey = KeychainStore.load(.anthropic)
-        let customKey = KeychainStore.load(.custom)
-
-        let anthropicRoute: ProviderRoute? = anKey.map {
-            ProviderRoute(
+        func anthropicRoute() -> ProviderRoute? {
+            guard let key = KeychainStore.load(.anthropic) else { return nil }
+            return ProviderRoute(
                 label: "Anthropic",
-                apiKey: $0,
+                apiKey: key,
                 customBaseURL: nil,
                 client: AnthropicClient.shared,
                 fastModel: "claude-haiku-5-5",
@@ -5743,10 +5740,11 @@ public final class JarvisOrchestrator {
                 deepModel: state.useDeepEscalation ? "claude-sonnet-5-5" : "claude-haiku-5-5"
             )
         }
-        let openAIRoute: ProviderRoute? = oaKey.map {
-            ProviderRoute(
+        func openAIRoute() -> ProviderRoute? {
+            guard let key = KeychainStore.load(.openAI) else { return nil }
+            return ProviderRoute(
                 label: "OpenAI",
-                apiKey: $0,
+                apiKey: key,
                 customBaseURL: nil,
                 client: OpenAIClient.shared,
                 fastModel: "gpt-6-luna",
@@ -5754,12 +5752,13 @@ public final class JarvisOrchestrator {
                 deepModel: state.useDeepEscalation ? "gpt-6.1-sol" : "gpt-6-luna"
             )
         }
-        let customRoute: ProviderRoute? = {
+        func customRoute() -> ProviderRoute? {
             guard let url = CustomOpenAIClient.resolvedEndpointURL(from: state.customBaseURL),
                   !state.customModelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return nil
             }
             let isLocal = CustomOpenAIClient.isLocalEndpoint(url)
+            let customKey = KeychainStore.load(.custom)
             guard isLocal || (customKey != nil && !(customKey?.isEmpty ?? true)) else {
                 return nil
             }
@@ -5773,13 +5772,18 @@ public final class JarvisOrchestrator {
                 visionModel: m,
                 deepModel: m
             )
-        }()
+        }
 
         switch state.providerChoice {
-        case .anthropic: return anthropicRoute ?? openAIRoute ?? customRoute
-        case .openAI: return openAIRoute ?? anthropicRoute ?? customRoute
-        case .custom: return customRoute ?? anthropicRoute ?? openAIRoute
-        case .auto: return anthropicRoute ?? openAIRoute ?? customRoute
+        case .anthropic, .auto:
+            if state.hasAnthropicKey { return anthropicRoute() }
+            return openAIRoute() ?? customRoute()
+        case .openAI:
+            if state.hasOpenAIKey { return openAIRoute() }
+            return anthropicRoute() ?? customRoute()
+        case .custom:
+            if state.hasCustomKey { return customRoute() }
+            return customRoute() ?? anthropicRoute() ?? openAIRoute()
         }
     }
 
