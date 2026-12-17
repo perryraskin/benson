@@ -15,6 +15,12 @@
 
 https://github.com/user-attachments/assets/a097c641-787c-4eeb-92fe-eb5b4cdb278a
 
+## Benson fork
+
+This fork of [kenveroworks/benson](https://github.com/kenveroworks/benson) adds a dedicated Settings window, a five-item menu bar menu, and Fish Audio voice replies with a speech speed control.
+
+[Download Benson 0.5.2 for Apple Silicon](https://github.com/perryraskin/benson/releases/tag/benson-0.5.2). It preserves commands that end with the wake word and confirms New Session with a local chime and on-screen message.
+
 ## Features
 
 - **Fast & low cost (BYOK):** Often faster than Skydive on common tasks, and at parity across most everyday desktop workflows (outside real-time games). Runs best with **Anthropic Claude Haiku 5.5** *(Recommended)* or **OpenAI GPT-6 Luna** (stateless `store: false`), with opt-in **Deep Model Escalation** (Sonnet 5.5 / Sol on hard or stuck turns), **OpenAI Fast Mode** (`service_tier: fast`, ~2x token cost), **OpenAI WebSocket Mode (Beta)** (persistent connection with automatic REST fallback), **Speculative Open-Mic Overlap**, and custom/local endpoints (**Ollama**, **LM Studio**, **MLX**, **OpenRouter**, plus a 1-click **Vercel DeepSeek 1k/s** preset) under Advanced. Uses a faster static-screen and Turn-1 pipeline, adaptive screenshot resolution (`1024px` routine, `1280px` detail/annotations), and deterministic prompt caching.
@@ -30,10 +36,10 @@ https://github.com/user-attachments/assets/a097c641-787c-4eeb-92fe-eb5b4cdb278a
 
 ## Build & Run
 
-Requires Apple Silicon Mac running macOS 15+ and Xcode / Swift 6.2. Prebuilt Apple Silicon release zips (unsigned/ad-hoc signed, with `SHA256SUMS.txt`) are also attached on [GitHub Releases](https://github.com/kenveroworks/benson/releases).
+Requires Apple Silicon Mac running macOS 15+ and Xcode / Swift 6.2. Prebuilt Apple Silicon releases include an ad-hoc signed app and `SHA256SUMS.txt`. [GitHub Releases](https://github.com/perryraskin/benson/releases)
 
 ```zsh
-git clone https://github.com/kenveroworks/benson.git
+git clone https://github.com/perryraskin/benson.git
 cd benson
 swift test
 ./scripts/build_app.sh
@@ -46,6 +52,10 @@ open build/Benson.app
 4. Say **"Benson, open YouTube"** or press **`Option + Space`** to type.
 
 > Tip: Create a self-signed code-signing certificate named `Benson Local Dev` in Keychain Access so `./scripts/build_app.sh` preserves macOS Accessibility, Screen Recording, and Keychain permissions across rebuilds. Without it, ad-hoc signing asks you to re-grant permissions after updates.
+
+For Fish Audio, open **Voice**, choose **Fish Audio**, then add your voice reference ID and API key under **Fish Audio Connection**. Adjust **Speech Speed** and use **Play Preview** to hear the result. Benson stores the key in macOS Keychain and sends reply text to Fish Audio for synthesis.
+
+When publishing a release, update this README for changes to installation, settings, or behavior and link the current download.
 
 ## License
 
