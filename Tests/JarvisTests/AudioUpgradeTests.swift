@@ -5,6 +5,38 @@ import XCTest
 @testable import JarvisCore
 
 final class AudioUpgradeTests: XCTestCase {
+    func testQuietSpeechGainAndPeakProtection() {
+        var control = MicrophoneGain()
+        func step(_ rms: Float, _ peak: Float, enabled: Bool = true, far: Bool = true) -> Float {
+            control.update(rms: rms, peak: peak, floor: 0.001, count: 320, enabled: enabled, far: far)
+        }
+        XCTAssertEqual(step(0.0012, 0.004), 1)
+        for _ in 0..<12 { _ = step(0.004, 0.02) }
+        XCTAssertGreaterThan(control.gain, 4)
+        XCTAssertLessThanOrEqual(step(0.03, 0.85) * 0.85, 0.921)
+        XCTAssertEqual(step(0.004, 0.02, enabled: false), 1)
+        XCTAssertLessThanOrEqual(step(0.004, 0.02, far: false), 3)
+    }
+
+    func testMicrophoneCalibrationRejectsMissingAndLoudInput() {
+        XCTAssertNil(MicrophoneGain.noiseFloor([]))
+        XCTAssertNil(MicrophoneGain.noiseFloor(Array(repeating: 0, count: 30)))
+        XCTAssertNil(MicrophoneGain.noiseFloor(Array(repeating: 0.08, count: 30)))
+        XCTAssertEqual(MicrophoneGain.noiseFloor(Array(repeating: 0.002, count: 22) + [0.4, 0.2]), 0.002)
+    }
+
+    func testFarFieldNoiseAdaptation() {
+        let near = WakeAndSTTManager.vadThresholds(ambientFloorRMS: 0.0008)
+        let far = WakeAndSTTManager.vadThresholds(ambientFloorRMS: 0.0008, far: true)
+        XCTAssertLessThan(far.onset, near.onset)
+        XCTAssertLessThan(far.hold, near.hold)
+        XCTAssertGreaterThan(WakeAndSTTManager.vadThresholds(ambientFloorRMS: 0.007, far: true).onset, far.onset)
+        func adapt(_ floor: Float, _ count: Int) -> Float {
+            WakeAndSTTManager.updatedAmbientFloorRMS(current: floor, sampleRMS: 0.001, speechActive: false, frameCount: count)
+        }
+        XCTAssertEqual(adapt(0.004, 640), adapt(adapt(0.004, 320), 320), accuracy: 0.000001)
+    }
+
 
     // MARK: - 1. Tri-State TranscriptionOutcome & Cloud Parsing
 

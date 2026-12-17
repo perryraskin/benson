@@ -39,6 +39,14 @@ Spoken replies leave 12 points below the status panel so the orb and Stop button
 
 Benson marks wake-word, push-to-talk and typed requests as direct even after removing the wake word. If the model mistakes a direct question for background conversation, Benson asks for clarification. Passive follow-ups still use side-conversation filtering.
 
+## Microphone (source builds from 0.5.13)
+
+Open **Settings > Voice > Microphone**. Choose **System Default** to follow macOS, or pick an input for Benson. Check the active microphone under the picker. If the preferred mic disconnects, Benson tries the system input and switches back when the mic returns.
+
+1. Enable wake listening and grant microphone access. Choose **Calibrate** and stay quiet for 3 seconds. Benson saves the median room level for that microphone, without saving a recording. Recalibrate after changing rooms.
+2. Say “Benson, what time is it?” from your usual seat. **Automatic gain** boosts quiet speech in the local Earlybird and Parakeet audio path. The macOS input volume and direct Apple Speech feed stay unchanged.
+3. **Far-field listening** lowers the speech thresholds and allows more gain for distant voices. Both switches start on. Turn far-field listening off if background voices cause extra wakes. Room noise tracking continues automatically.
+
 ## Wake sensitivity (source builds after 0.5.2)
 
 Open **Settings > Voice > Listening > Wake Sensitivity** to choose how closely speech must match the wake word.

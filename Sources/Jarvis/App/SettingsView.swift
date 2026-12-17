@@ -77,7 +77,7 @@ public struct SettingsView: SettingsContainer {
             appState.isSpeakerEnrolled = SpeakerVerifierController.shared.isEnrolled
             appState.speakerEnrollProgress = SpeakerVerifierController.shared.isEnrolled
                 ? SpeakerVerifierController.requiredEnrollmentPhrases
-                : SpeakerVerifierController.shared.pendingEnrollmentCount(deviceID: SpeakerVerifierController.currentDefaultInputDeviceUID())
+                : SpeakerVerifierController.shared.pendingEnrollmentCount(deviceID: WakeAndSTTManager.shared.microphoneUID)
             appState.isEnhancerModelInstalled = SpeechEnhancerController.isModelCachedOnDisk()
             ParakeetLocalSTT.shared.refreshInstallState()
             appState.refreshMemoryUsage()
@@ -122,6 +122,9 @@ public struct SettingsView: SettingsContainer {
         }
         SettingsGroup("Voice", systemImage: "waveform") {
             voiceReplyCard.indexed("Voice Reply", tags: ["speech speed", "Fish Audio", "Darian", "voice preview"])
+            card("Microphone") {
+                MicrophoneControls(appState: appState)
+            }.indexed("Microphone", tags: ["input", "calibrate", "gain", "far-field", "noise"])
             listeningCard.indexed("Listening", tags: ["wake word", "wake sensitivity", "voice engine", "Parakeet", "microphone"])
         }
         SettingsGroup("Privacy & Permissions", systemImage: "hand.raised") {
@@ -546,10 +549,6 @@ public struct SettingsView: SettingsContainer {
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
-
-            LiveMicRow(enabled: appState.isWakeListeningEnabled,
-                       permitted: appState.permissions.microphone,
-                       speaking: appState.speechState != .idle)
 
             // Selectable voice transcription engine (persisted across launches)
             VStack(alignment: .leading, spacing: 6) {
@@ -1794,6 +1793,78 @@ private struct SettingsActionStyle: ButtonStyle {
             .frame(height: 32)
             .background(Color.primary, in: RoundedRectangle(cornerRadius: 10))
             .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+    }
+}
+
+private struct MicrophoneControls: View {
+    @ObservedObject var appState: AppState
+    @AppStorage("jarvis.autoGain") private var gain = true
+    @AppStorage("jarvis.farField") private var far = true
+    @AppStorage("jarvis.micUID") private var uid = ""
+    @State private var devices: [Microphone] = []
+    @State private var current: Microphone?
+    @State private var measuring = false
+    @State private var result = ""
+    private let manager = WakeAndSTTManager.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Input")
+                Spacer()
+                SettingsDropdown(title: "Input", selection: Binding(get: { uid }, set: {
+                    result = ""
+                    manager.selectMicrophone($0)
+                }), options: [""] + devices.map(\.uid)) { id in
+                    id.isEmpty ? "System Default" : devices.first { $0.uid == id }?.name ?? "Unavailable"
+                }
+                .disabled(measuring)
+            }
+            if let current, appState.isWakeListeningEnabled {
+                Text("Using " + current.name)
+                    .font(.caption).foregroundStyle(!uid.isEmpty && current.uid != uid ? Color.orange : Color.secondary)
+            }
+            LiveMicRow(enabled: appState.isWakeListeningEnabled,
+                       permitted: appState.permissions.microphone,
+                       speaking: appState.speechState != .idle)
+
+            Divider()
+            Toggle("Automatic gain", isOn: $gain)
+                .onChange(of: gain) { _, _ in manager.updateMicrophoneOptions() }
+            Toggle("Far-field listening", isOn: $far)
+                .onChange(of: far) { _, _ in manager.updateMicrophoneOptions() }
+            Text("Far-field mode picks up softer speech. Turn it off if background voices wake Benson.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider()
+            HStack {
+                Text(measuring ? "Measuring room noise… Stay quiet." : result.isEmpty ? "Stay quiet for 3 seconds to measure room noise." : result)
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Calibrate") { measuring = true }
+                    .buttonStyle(SecondaryButtonStyle(compact: true))
+                    .disabled(measuring || current == nil || !appState.isWakeListeningEnabled || !appState.permissions.microphone || appState.speechState != .idle)
+            }
+        }
+        .toggleStyle(FlatSwitchToggleStyle(showsLabel: true))
+        .task(id: measuring) {
+            guard measuring else { return }
+            let floor = await manager.calibrateMicrophone()
+            guard !Task.isCancelled else { return }
+            result = floor.map { String(format: "Calibrated · Room noise %.0f dBFS", 20 * log10($0)) }
+                ?? "Couldn’t measure the room. Check the mic and retry in quiet."
+            measuring = false
+        }
+        .task {
+            while !Task.isCancelled {
+                let list = Microphone.inputs()
+                if devices != list { devices = list }
+                if current != manager.activeMicrophone {
+                    current = manager.activeMicrophone
+                    result = ""
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
     }
 }
 

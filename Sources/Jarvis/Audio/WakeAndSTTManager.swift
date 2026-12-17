@@ -121,6 +121,26 @@ private final class AudioRequestBox: @unchecked Sendable {
     private var isCommandActiveGate: Bool = false
     private var lastMeterUpdate: CFAbsoluteTime = 0
     private var ambientFloorRMS: Float = 0.0012
+    private var gainControl = MicrophoneGain()
+    private var automaticGain = true
+    private var farField = true
+    private var rawLevel: Float = 0
+    private var frameIndex: UInt64 = 0
+
+    func setMicrophone(gain: Bool, far: Bool, floor: Float? = nil) {
+        lock.withLock {
+            automaticGain = gain
+            farField = far
+            if let floor {
+                ambientFloorRMS = floor
+                gainControl = MicrophoneGain()
+            }
+        }
+    }
+
+    func levelSample() -> (UInt64, Float) {
+        lock.withLock { (frameIndex, rawLevel) }
+    }
     private var hpPrevIn: Float = 0
     private var hpPrevOut: Float = 0
     private var speechActive: Bool = false
@@ -575,6 +595,15 @@ private final class AudioRequestBox: @unchecked Sendable {
         var lo: Float = -32768.0
         var hi: Float = 32767.0
         vDSP_svesq(fPtr, 1, &sumSq, n)
+        rawLevel = sqrt(sumSq / Float(count))
+        frameIndex &+= 1
+        var peak: Float = 0
+        vDSP_maxmgv(fPtr, 1, &peak, n)
+        var gain = gainControl.update(rms: rawLevel, peak: peak, floor: ambientFloorRMS,
+                                      count: count, enabled: automaticGain, far: farField)
+        if gain > 1 {
+            vDSP_vsmul(fPtr, 1, &gain, fPtr, 1, n)
+        }
         // C1: Copy 16 kHz high-pass-filtered Float32 frames into Silero's fixed ring buffer; yield outside `lock`.
         if SileroVADController.shared.isReadyForAudioTap {
             pendingSileroBatch = SileroVADController.shared.enqueueAudioFloat16k(UnsafeBufferPointer(start: fPtr, count: count))
@@ -610,7 +639,7 @@ private final class AudioRequestBox: @unchecked Sendable {
 
         // C1: CoreML Silero neural VAD when loaded & fresh, with graceful automatic fallback
         // to our sensitive dual-threshold hysteresis RMS VAD (strictly capped ambientFloorRMS <= 0.016).
-        let thresholds = WakeAndSTTManager.vadThresholds(ambientFloorRMS: ambientFloorRMS)
+        let thresholds = WakeAndSTTManager.vadThresholds(ambientFloorRMS: ambientFloorRMS, far: farField)
         let rmsSpeech = speechActive ? (rms > thresholds.hold) : (rms > thresholds.onset)
         if rmsSpeech {
             lastRmsSpeechAt = now
@@ -629,9 +658,9 @@ private final class AudioRequestBox: @unchecked Sendable {
             }
             prevSileroVoiceActive = silero.isVoiceActive
             if speechActive {
-                isSpeech = silero.isVoiceActive || (rms > thresholds.onset * 1.6 && silero.probability >= 0.25)
+                isSpeech = silero.isVoiceActive || (rms > thresholds.onset * (farField ? 1.2 : 1.6) && silero.probability >= 0.25)
             } else {
-                isSpeech = silero.isVoiceActive || (rms > thresholds.onset * 2.2 && silero.probability >= 0.20)
+                isSpeech = silero.isVoiceActive || (rms > thresholds.onset * (farField ? 1.5 : 2.2) && silero.probability >= 0.20)
             }
         } else {
             prevSileroVoiceActive = false
@@ -672,7 +701,8 @@ private final class AudioRequestBox: @unchecked Sendable {
             ambientFloorRMS = WakeAndSTTManager.updatedAmbientFloorRMS(
                 current: ambientFloorRMS,
                 sampleRMS: rms,
-                speechActive: speechActive
+                speechActive: speechActive,
+                frameCount: convertedCount
             )
             if speechActive {
                 let silentFor = now - lastSpeechAt
@@ -1134,6 +1164,58 @@ public final class WakeAndSTTManager {
     private let ttsPlayerNode = AVAudioPlayerNode()
     private var ttsGraphConnected = false
     private let requestBox = AudioRequestBox()
+    private(set) var activeMicrophone: Microphone?
+    private var manualRoute = false
+    var microphoneUID: String {
+        activeMicrophone?.uid ?? SpeakerVerifierController.currentDefaultInputDeviceUID()
+    }
+
+    func updateMicrophoneOptions(floor: Float? = nil) {
+        let defaults = UserDefaults.standard
+        requestBox.setMicrophone(gain: defaults.object(forKey: "jarvis.autoGain") as? Bool ?? true,
+                                 far: defaults.object(forKey: "jarvis.farField") as? Bool ?? true, floor: floor)
+    }
+
+    func selectMicrophone(_ uid: String) {
+        UserDefaults.standard.set(uid, forKey: "jarvis.micUID")
+        if isRunning { handleAudioConfigurationChange() }
+    }
+
+    func calibrateMicrophone() async -> Float? {
+        guard isRunning, let mic = activeMicrophone else { return nil }
+        var samples: [Float] = []
+        var previous = requestBox.levelSample().0
+        for _ in 0..<30 {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, isRunning, activeMicrophone == mic, !isCommandActive else { return nil }
+            let (index, sample) = requestBox.levelSample()
+            if previous != index {
+                samples.append(sample)
+                previous = index
+            }
+        }
+        guard let floor = MicrophoneGain.noiseFloor(samples) else { return nil }
+        UserDefaults.standard.set(floor, forKey: "jarvis.floor." + mic.uid)
+        updateMicrophoneOptions(floor: floor)
+        return floor
+    }
+
+    private func routeMicrophone(_ node: AVAudioInputNode) {
+        let inputs = Microphone.inputs()
+        let uid = UserDefaults.standard.string(forKey: "jarvis.micUID")
+        let selected = inputs.first { $0.uid == uid }
+        let unit = node.auAudioUnit
+        let target = selected?.id ?? Microphone.systemID
+        if (selected != nil || manualRoute), target != 0, unit.deviceID != target {
+            do {
+                try unit.setDeviceID(target)
+            } catch {
+                AppState.shared.appendLog("Microphone unavailable. Check Voice settings.")
+            }
+        }
+        manualRoute = selected != nil || unit.deviceID != Microphone.systemID
+        activeMicrophone = inputs.first { $0.id == unit.deviceID }
+    }
     private var stateCancellables: Set<AnyCancellable> = []
     private var recognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
@@ -1340,8 +1422,11 @@ public final class WakeAndSTTManager {
     /// Upper ceiling on `ambientFloorRMS` so call/speaker bleed can NEVER ratchet VAD onset out of reach.
     public nonisolated static let maxAmbientFloorRMS: Float = 0.016
 
-    public nonisolated static func vadThresholds(ambientFloorRMS: Float) -> (onset: Float, hold: Float) {
+    public nonisolated static func vadThresholds(ambientFloorRMS: Float, far: Bool = false) -> (onset: Float, hold: Float) {
         let clamped = min(maxAmbientFloorRMS, max(0.0006, ambientFloorRMS))
+        if far {
+            return (max(0.0015, clamped * 1.8), max(0.001, clamped * 1.25))
+        }
         let onset = min(0.034, max(0.0028, clamped * 2.1))
         let hold = min(0.022, max(0.0015, clamped * 1.35))
         return (onset, hold)
@@ -1350,16 +1435,20 @@ public final class WakeAndSTTManager {
     public nonisolated static func updatedAmbientFloorRMS(
         current: Float,
         sampleRMS: Float,
-        speechActive: Bool
+        speechActive: Bool,
+        frameCount: Int = 320
     ) -> Float {
+        func weight(_ alpha: Float) -> Float {
+            1 - pow(1 - alpha, Float(frameCount) / 320)
+        }
         let clampedCurrent = min(maxAmbientFloorRMS, max(0.0006, current))
         let (onset, _) = vadThresholds(ambientFloorRMS: clampedCurrent)
         if sampleRMS < onset * 0.85 {
-            let alpha: Float = sampleRMS < clampedCurrent ? 0.14 : 0.008
+            let alpha = weight(sampleRMS < clampedCurrent ? 0.14 : 0.008)
             return min(maxAmbientFloorRMS, max(0.0006, clampedCurrent * (1.0 - alpha) + sampleRMS * alpha))
         }
         if !speechActive && sampleRMS <= maxAmbientFloorRMS * 2.0 {
-            let alpha: Float = 0.004
+            let alpha = weight(0.004)
             let target = min(sampleRMS, maxAmbientFloorRMS)
             return min(maxAmbientFloorRMS, max(0.0006, clampedCurrent * (1.0 - alpha) + target * alpha))
         }
@@ -1368,6 +1457,7 @@ public final class WakeAndSTTManager {
 
     private func installAudioEngineTapAndStart() -> AVAudioFormat? {
         let inputNode = audioEngine.inputNode
+        routeMicrophone(inputNode)
         var format = inputNode.outputFormat(forBus: 0)
         if format.sampleRate <= 0 || format.channelCount == 0 {
             format = inputNode.inputFormat(forBus: 0)
@@ -1378,6 +1468,8 @@ public final class WakeAndSTTManager {
 
         activeInputFormat = format
         requestBox.configureInputFormat(format)
+        let baseline = UserDefaults.standard.float(forKey: "jarvis.floor." + microphoneUID)
+        updateMicrophoneOptions(floor: baseline > 0 ? baseline : 0.0012)
         requestBox.setSpeechEnhancer(SpeechEnhancerController.shared)
 
         AudioCallbackBridge.installTap(
@@ -1500,6 +1592,18 @@ public final class WakeAndSTTManager {
         syncDormantWakeBias()
 
         if configObserver == nil {
+            for selector in [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDevices] {
+                var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                                         mElement: kAudioObjectPropertyElementMain)
+                AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main) { [weak self] _, _ in
+                    Task { @MainActor in
+                        guard let self, self.isRunning else { return }
+                        let uid = UserDefaults.standard.string(forKey: "jarvis.micUID")
+                        let target = Microphone.inputs().first { $0.uid == uid }?.id ?? Microphone.systemID
+                        if target != self.activeMicrophone?.id { self.handleAudioConfigurationChange() }
+                    }
+                }
+            }
             configObserver = NotificationCenter.default.addObserver(
                 forName: .AVAudioEngineConfigurationChange,
                 object: audioEngine,
@@ -2139,7 +2243,7 @@ public final class WakeAndSTTManager {
     /// Records the next `durationSeconds` of 16 kHz mono PCM from the live ring buffer (zero audio saved to disk)
     /// and passes it to `SpeakerVerifierController` for single-phrase Voice ID enrollment.
     public func captureSpeakerEnrollmentSample(durationSeconds: Double = 2.8) async -> (enrolledCount: Int, completed: Bool) {
-        let deviceUID = SpeakerVerifierController.currentDefaultInputDeviceUID()
+        let deviceUID = microphoneUID
         let verifier = SpeakerVerifierController.shared
         guard SpeakerVerifierController.isSupportedOnThisOS,
               isRunning,
@@ -2695,7 +2799,7 @@ public final class WakeAndSTTManager {
                     let recentPCM = requestBox.snapshotConfirmationAudio(maxSeconds: 4.0)
                     let minSamples = Int(SpeakerVerifierController.minimumEnforceDurationSeconds * Double(SpeakerVerifierController.sampleRate))
                     if recentPCM.count >= minSamples {
-                        let deviceUID = SpeakerVerifierController.currentDefaultInputDeviceUID()
+                        let deviceUID = microphoneUID
                         let expectedConfirmation = appState.pendingConfirmation
                         confirmationVerifyTask?.cancel()
                         confirmationVerifyTask = Task { @MainActor [weak self] in
@@ -3410,7 +3514,7 @@ public final class WakeAndSTTManager {
 
         let wakeWord = AppState.shared.wakeWord
         let speakerDeviceUID = (speakerReady && !pcmSnapshot.isEmpty)
-            ? SpeakerVerifierController.currentDefaultInputDeviceUID()
+            ? microphoneUID
             : "default"
         let shouldVerifySpeaker = speakerReady
             && !pcmSnapshot.isEmpty
