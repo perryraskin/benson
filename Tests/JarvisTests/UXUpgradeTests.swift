@@ -4,6 +4,22 @@ import XCTest
 @testable import JarvisCore
 
 final class UXUpgradeTests: XCTestCase {
+    func testVoiceStatusPrioritizesControlsAndNeverShowsTranscript() {
+        func title(_ phase: JarvisPhase, _ speech: AppState.SpeechState, recording: Bool = false,
+                   guide: Bool = false) -> String {
+            StatusPillController.resolvedStatusTitle(
+                phase: phase, liveStatusText: "private words", isScreenRecording: recording,
+                recordingCountdown: nil, isGuideActive: guide, guideProgressLabel: "1/2", speech: speech)
+        }
+        XCTAssertEqual(title(.sleeping, .preparing), "Preparing voice")
+        XCTAssertEqual(title(.sleeping, .speaking), "Speaking")
+        XCTAssertEqual(title(.listening, .speaking), "Listening")
+        XCTAssertEqual(title(.confirming, .speaking), "Confirm action")
+        XCTAssertEqual(title(.sleeping, .speaking, recording: true), "Recording")
+        XCTAssertEqual(title(.sleeping, .speaking, guide: true), "Guide 1/2")
+        XCTAssertEqual(title(.acting, .speaking), "Working")
+    }
+
 
     // MARK: - StatusPillController `"Noted"` Acting Label
 

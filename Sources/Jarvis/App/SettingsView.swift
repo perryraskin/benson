@@ -155,7 +155,7 @@ public struct SettingsView: SettingsContainer {
                     TextField(
                         "Search settings",
                         text: context.searchText,
-                        prompt: Text("Search settings").foregroundStyle(.white.opacity(0.68))
+                        prompt: Text("Search settings").foregroundStyle(.secondary)
                     )
                     .textFieldStyle(.plain)
                     if context.isSearching {
@@ -170,7 +170,7 @@ public struct SettingsView: SettingsContainer {
                 .font(.callout)
                 .padding(.horizontal, 10)
                 .frame(height: 34)
-                .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
 
                 VStack(spacing: 4) {
                     ForEach(groups, id: \.id) { group in
@@ -179,19 +179,11 @@ public struct SettingsView: SettingsContainer {
                 }
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(.white)
-            .environment(\.colorScheme, .dark)
-            .padding(.horizontal, 13)
+            .padding(.horizontal, 12)
             .padding(.vertical, 22)
-            .frame(width: 202)
+            .frame(width: 206)
             .frame(maxHeight: .infinity, alignment: .top)
-            .background {
-                LinearGradient(
-                    colors: [Color(red: 0.15, green: 0.19, blue: 0.27), Color(red: 0.09, green: 0.12, blue: 0.18)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            }
+            .background(.background)
 
             NavigationStack(path: context.navigationPath) {
                 if context.isSearching {
@@ -224,7 +216,7 @@ public struct SettingsView: SettingsContainer {
                 Image(systemName: group.systemImage ?? "gearshape")
                     .font(.system(size: 13, weight: .medium))
                     .frame(width: 18)
-                    .foregroundStyle(selected ? Color(red: 0.64, green: 0.78, blue: 1) : .white.opacity(0.65))
+                    .foregroundStyle(selected ? Color.primary : Color.secondary)
                 Text(group.title)
                     .font(.callout.weight(selected ? .semibold : .medium))
                     .lineLimit(2)
@@ -233,7 +225,7 @@ public struct SettingsView: SettingsContainer {
             .padding(.horizontal, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 35)
-            .background(.white.opacity(selected ? 0.13 : 0), in: RoundedRectangle(cornerRadius: 8))
+            .background(Color.primary.opacity(selected ? 0.085 : 0), in: RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -243,12 +235,12 @@ public struct SettingsView: SettingsContainer {
     private func settingsPage<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text(title).font(.system(size: 29, weight: .semibold))
+                Text(title).font(.system(size: 23, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 content()
             }
             .frame(maxWidth: 650, alignment: .leading)
-            .padding(.horizontal, 27)
+            .padding(.horizontal, 22)
             .padding(.vertical, 22)
             .frame(maxWidth: .infinity, alignment: .top)
         }
@@ -256,7 +248,7 @@ public struct SettingsView: SettingsContainer {
             if colorScheme == .dark {
                 Color(nsColor: .windowBackgroundColor)
             } else {
-                Color(red: 0.962, green: 0.971, blue: 0.985)
+                Color(white: 0.945)
             }
         }
     }
@@ -370,130 +362,115 @@ public struct SettingsView: SettingsContainer {
     // MARK: - API Keys (BYOK)
 
     private var apiCard: some View {
-        card("Model & API Key (Keychain)") {
-            if appState.providerChoice == .custom {
-                HStack(spacing: 8) {
-                    Image(systemName: "server.rack")
-                        .foregroundStyle(.blue)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Custom / Local Endpoint")
-                            .font(.subheadline.weight(.medium))
-                        Text(appState.customModelID.isEmpty ? appState.customBaseURL : appState.customModelID)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Button("Use Cloud") {
-                        appState.providerChoice = .anthropic
-                    }
-                    .controlSize(.mini)
-                }
-            } else {
-                settingsSegments(
-                    "Provider",
-                    selection: $appState.providerChoice,
-                    options: [.anthropic, .openAI]
-                ) { $0 == .anthropic ? "Anthropic (Recommended)" : "OpenAI" }
-                .onChange(of: appState.providerChoice) { _, _ in
-                    dismissFocus()
-                }
-
-                if appState.providerChoice == .openAI {
-                    HStack(spacing: 6) {
-                        Text("Model")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("GPT-6 Luna")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.07), in: Capsule())
-                        Spacer()
-                    }
-                    keyRow(
-                        label: "OpenAI",
-                        placeholder: "sk-...",
-                        field: .openAIKey,
-                        account: .openAI, isSaved: appState.hasOpenAIKey,
-                        input: $openAIInput,
-                        onSave: {
-                            let status = KeychainStore.saveWithStatus(openAIInput, for: .openAI)
-                            if status == errSecSuccess {
-                                openAIInput = ""
-                                appState.refreshKeychainStatus()
-                                keyStatusNote = "OpenAI key saved."
-                                dismissFocus()
-                            } else {
-                                keyStatusNote = "Could not save key: \(KeychainStore.describeError(status))"
-                            }
-                        },
-                        onClear: {
-                            KeychainStore.delete(.openAI)
-                            appState.refreshKeychainStatus()
-                            keyStatusNote = "OpenAI key removed."
-                            dismissFocus()
+        VStack(alignment: .leading, spacing: 12) {
+            settingsPanel {
+                if appState.providerChoice == .custom {
+                    HStack(spacing: 8) {
+                        Image(systemName: "server.rack")
+                            .foregroundStyle(.blue)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Custom / Local Endpoint")
+                                .font(.subheadline.weight(.medium))
+                            Text(appState.customModelID.isEmpty ? appState.customBaseURL : appState.customModelID)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
-                    )
+                        Spacer()
+                        Button("Use Cloud") {
+                            appState.providerChoice = .anthropic
+                        }
+                        .controlSize(.mini)
+                    }
                 } else {
-                    HStack(spacing: 6) {
-                        Text("Model")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("Claude Haiku 5.5")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.14), in: Capsule())
-                        Spacer()
-                    }
-                    keyRow(
-                        label: "Anthropic",
-                        placeholder: "sk-ant-...",
-                        field: .anthropicKey,
-                        account: .anthropic, isSaved: appState.hasAnthropicKey,
-                        input: $anthropicInput,
-                        onSave: {
-                            let status = KeychainStore.saveWithStatus(anthropicInput, for: .anthropic)
-                            if status == errSecSuccess {
-                                anthropicInput = ""
-                                appState.refreshKeychainStatus()
-                                keyStatusNote = "Anthropic key saved."
-                                dismissFocus()
-                            } else {
-                                keyStatusNote = "Could not save key: \(KeychainStore.describeError(status))"
-                            }
-                        },
-                        onClear: {
-                            KeychainStore.delete(.anthropic)
-                            appState.refreshKeychainStatus()
-                            keyStatusNote = "Anthropic key removed."
+                    settingsMenu("Provider", selection: $appState.providerChoice,
+                                 options: [.anthropic, .openAI]) { $0 == .anthropic ? "Anthropic" : "OpenAI" }
+                        .onChange(of: appState.providerChoice) { _, _ in
+                            keyStatusNote = ""
                             dismissFocus()
                         }
-                    )
+                    LabeledContent("Model", value: appState.providerChoice == .openAI ? "GPT-6 Luna" : "Claude Haiku 5.5")
                 }
             }
 
-            if !keyStatusNote.isEmpty {
-                Text(keyStatusNote)
-                    .font(.caption)
-                    .foregroundStyle(keyStatusNote.hasPrefix("Could not save") ? Color.orange : Color.secondary)
+            if appState.providerChoice != .custom {
+                settingsPanel {
+                    if appState.providerChoice == .openAI {
+                        keyRow(
+                            label: "OpenAI",
+                            placeholder: "sk-...",
+                            field: .openAIKey,
+                            account: .openAI, isSaved: appState.hasOpenAIKey,
+                            input: $openAIInput,
+                            onSave: {
+                                let status = KeychainStore.saveWithStatus(openAIInput, for: .openAI)
+                                if status == errSecSuccess {
+                                    openAIInput = ""
+                                    appState.refreshKeychainStatus()
+                                    keyStatusNote = "OpenAI key saved."
+                                    dismissFocus()
+                                } else {
+                                    keyStatusNote = "Could not save key: \(KeychainStore.describeError(status))"
+                                }
+                            },
+                            onClear: {
+                                KeychainStore.delete(.openAI)
+                                appState.refreshKeychainStatus()
+                                keyStatusNote = "OpenAI key removed."
+                                dismissFocus()
+                            }
+                        )
+                    } else {
+                        keyRow(
+                            label: "Anthropic",
+                            placeholder: "sk-ant-...",
+                            field: .anthropicKey,
+                            account: .anthropic, isSaved: appState.hasAnthropicKey,
+                            input: $anthropicInput,
+                            onSave: {
+                                let status = KeychainStore.saveWithStatus(anthropicInput, for: .anthropic)
+                                if status == errSecSuccess {
+                                    anthropicInput = ""
+                                    appState.refreshKeychainStatus()
+                                    keyStatusNote = "Anthropic key saved."
+                                    dismissFocus()
+                                } else {
+                                    keyStatusNote = "Could not save key: \(KeychainStore.describeError(status))"
+                                }
+                            },
+                            onClear: {
+                                KeychainStore.delete(.anthropic)
+                                appState.refreshKeychainStatus()
+                                keyStatusNote = "Anthropic key removed."
+                                dismissFocus()
+                            }
+                        )
+                    }
+                    if !keyStatusNote.isEmpty {
+                        Text(keyStatusNote)
+                            .font(.callout)
+                            .foregroundStyle(keyStatusNote.hasPrefix("Could not save") ? Color.orange : Color.secondary)
+                    }
+                }
             }
 
-            Divider()
-
-            HStack(spacing: 8) {
-                Text("Effort")
-                    .font(.subheadline)
-                    .frame(width: 84, alignment: .leading)
-                settingsSegments(
-                    "Effort",
-                    selection: $appState.reasoningEffort,
-                    options: ReasoningEffortLevel.allCases,
-                    label: \.shortLabel
-                )
+            settingsPanel {
+                Text("Reasoning effort").font(.headline)
+                Picker("Reasoning effort", selection: $appState.reasoningEffort) {
+                    ForEach(ReasoningEffortLevel.allCases) { level in
+                        Text(level.rawValue.capitalized).tag(level)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                HStack {
+                    Text("Faster replies")
+                    Spacer()
+                    Text("More reasoning")
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
             }
-            .help("Reasoning/effort level (Lowest is fastest & cheapest; also controllable by voice)")
         }
     }
 
@@ -507,28 +484,23 @@ public struct SettingsView: SettingsContainer {
         onSave: @escaping () -> Void,
         onClear: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 8) {
-            Text(label)
-                .font(.subheadline)
-                .frame(width: 84, alignment: .leading)
-
-            if isSaved && input.wrappedValue.isEmpty {
-                SavedKeyStatus(account: account, onAuthorized: appState.refreshKeychainStatus)
-                    .id(account)
-                Spacer()
-                Button("Remove", role: .destructive, action: onClear)
-                    .buttonStyle(DestructiveButtonStyle(compact: true))
-            } else {
+        KeyControl(label: label, account: account, onAuthorized: appState.refreshKeychainStatus,
+                   onClear: onClear) {
+            HStack {
                 SecureField(placeholder, text: input)
                     .textFieldStyle(CompactTextFieldStyle())
                     .autocorrectionDisabled()
                     .focused($focusedField, equals: field)
-                    .onSubmit(onSave)
+                    .onSubmit {
+                        if !input.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty { onSave() }
+                    }
                 Button("Save", action: onSave)
-                    .buttonStyle(PrimaryButtonStyle(compact: true))
+                    .buttonStyle(SettingsActionStyle())
                     .disabled(input.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
+        .id(account)
+        .id(isSaved)
     }
 
     // MARK: - Listening & Privacy
@@ -572,7 +544,9 @@ public struct SettingsView: SettingsContainer {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
 
-            PopoverLiveMicRow()
+            LiveMicRow(enabled: appState.isWakeListeningEnabled,
+                       permitted: appState.permissions.microphone,
+                       speaking: appState.speechState != .idle)
 
             // Selectable voice transcription engine (persisted across launches)
             VStack(alignment: .leading, spacing: 6) {
@@ -698,15 +672,22 @@ public struct SettingsView: SettingsContainer {
                 Spacer(minLength: 12)
                 if appState.voiceReplyChoice != .off {
                     Button {
-                        DarianTTSPlayer.shared.speak(
-                            "Ready whenever you need me.",
-                            voice: appState.voiceReplyChoice
-                        )
+                        if appState.previewActive {
+                            DarianTTSPlayer.shared.stop()
+                        } else {
+                            DarianTTSPlayer.shared.speak("Ready whenever you need me.",
+                                                         voice: appState.voiceReplyChoice, preview: true)
+                        }
                     } label: {
-                        Label("Play Preview", systemImage: "play.fill")
+                        Label(appState.previewActive ? "Stop preview" : "Play preview",
+                              systemImage: appState.previewActive ? "stop.fill" : "play.fill")
                     }
-                    .buttonStyle(PrimaryButtonStyle(compact: true))
+                    .buttonStyle(SettingsActionStyle())
+                    .disabled(!appState.previewActive && appState.speechState != .idle)
                 }
+            }
+            .onChange(of: appState.voiceReplyChoice) { _, _ in
+                if appState.previewActive { DarianTTSPlayer.shared.stop() }
             }
             Divider()
             settingsMenu(
@@ -791,7 +772,7 @@ public struct SettingsView: SettingsContainer {
                 Text("Fish Audio Connection")
                 Spacer()
                 if appState.hasFishAudioKey && !fishAudioReference.isEmpty {
-                    Label("Configured", systemImage: "checkmark.circle")
+                    Label("Key saved", systemImage: "key")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -913,7 +894,7 @@ public struct SettingsView: SettingsContainer {
                     .focused($focusedField, equals: .manualCommand)
                     .onSubmit(runManual)
                 Button("Run", action: runManual)
-                    .buttonStyle(PrimaryButtonStyle(compact: true))
+                    .buttonStyle(SettingsActionStyle())
                     .disabled(manualCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if appState.phase == .acting || appState.phase == .thinking {
                     Button("Stop", role: .destructive) {
@@ -1480,20 +1461,14 @@ public struct SettingsView: SettingsContainer {
             Text(title)
                 .accessibilityHidden(true)
             Spacer(minLength: 0)
-            FloatingMenuPicker(
-                title,
-                selection: Binding(
-                    get: { label(selection.wrappedValue) },
-                    set: { title in
-                        if let option = options.first(where: { label($0) == title }) {
-                            selection.wrappedValue = option
-                        }
-                    }
-                ),
-                options: options,
-                optionTitle: label,
-                showsTitle: false
-            )
+            Picker(title, selection: selection) {
+                ForEach(options, id: \.self) { option in
+                    Text(label(option)).tag(option)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -1511,12 +1486,8 @@ public struct SettingsView: SettingsContainer {
         VStack(alignment: .leading, spacing: 13, content: content)
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.background, in: RoundedRectangle(cornerRadius: 12))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
-                    .allowsHitTesting(false)
-            }
+            .background(colorScheme == .dark ? Color(white: 0.18) : .white,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func permButton(_ title: String, ok: Bool, action: @escaping () -> Void) -> some View {
@@ -1815,61 +1786,143 @@ public struct SettingsView: SettingsContainer {
     }
 }
 
-/// Isolated popover mic meter & preview row observing ONLY `PopoverMetricsState` while popover is visible.
-private struct PopoverLiveMicRow: View {
+private struct SettingsActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorScheme) private var scheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(scheme == .dark ? Color.black : .white)
+            .padding(.horizontal, 13)
+            .frame(height: 32)
+            .background(Color.primary, in: RoundedRectangle(cornerRadius: 10))
+            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+    }
+}
+
+private struct LiveMicRow: View {
+    let enabled: Bool
+    let permitted: Bool
+    let speaking: Bool
     @ObservedObject private var metrics = PopoverMetricsState.shared
+    @State private var levels = Array(repeating: Float.zero, count: 30)
+    @State private var detected = false
+
+    private var status: String {
+        if !enabled { return "Wake word off" }
+        if !permitted { return "Microphone permission needed" }
+        if detected { return "Wake word detected" }
+        if speaking { return "Voice reply active" }
+        return metrics.lastHeardPreview.isEmpty ? "Waiting for speech" : "Heard “" + metrics.lastHeardPreview + "”"
+    }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "mic.fill")
-                .font(.caption)
-                .foregroundStyle(metrics.micLevel > 0.05 ? .green : .secondary)
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.08))
-                    Capsule()
-                        .fill(Color.green)
-                        .frame(width: max(4, geo.size.width * CGFloat(metrics.micLevel)))
+        HStack(spacing: 12) {
+            Canvas { context, size in
+                for (index, level) in levels.enumerated() {
+                    let height = 3 + 23 * CGFloat(min(1, max(0, level))).squareRoot()
+                    let rect = CGRect(x: CGFloat(index) * 4, y: (size.height - height) / 2, width: 2.5, height: height)
+                    context.fill(Path(roundedRect: rect, cornerRadius: 1.25), with: .foreground)
                 }
             }
-            .frame(width: 68, height: 6)
-
-            Text(metrics.lastHeardPreview.isEmpty ? "Listening for speech…" : "\"\(metrics.lastHeardPreview)\"")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            .frame(width: 120, height: 28)
+            .accessibilityHidden(true)
+            Text(status)
+                .font(.callout)
+                .foregroundStyle(detected ? Color.primary : .secondary)
+                .lineLimit(2)
                 .truncationMode(.head)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+        .task(id: enabled && permitted && metrics.isVisible) {
+            levels = Array(repeating: 0, count: 30)
+            guard enabled && permitted && metrics.isVisible else { return }
+            while !Task.isCancelled {
+                levels.removeFirst()
+                levels.append(metrics.micLevel)
+                try? await Task.sleep(for: .milliseconds(70))
+            }
+        }
+        .task(id: metrics.lastWake) {
+            detected = false
+            guard let date = metrics.lastWake else { return }
+            let remaining = 2.5 + date.timeIntervalSinceNow
+            guard remaining > 0 else { return }
+            detected = true
+            try? await Task.sleep(for: .seconds(remaining))
+            if !Task.isCancelled { detected = false }
         }
     }
 }
 
-private struct SavedKeyStatus: View {
+private struct KeyControl<Entry: View>: View {
+    let label: String
     let account: KeychainStore.Account
     let onAuthorized: () -> Void
+    let onClear: () -> Void
+    @ViewBuilder let entry: () -> Entry
     @State private var access: KeychainStore.Availability?
+    @State private var confirming = false
+    @State private var denied = false
 
     var body: some View {
-        Group {
-            switch access {
-            case .locked:
-                Label("Locked", systemImage: "lock.fill").foregroundStyle(.secondary)
-                Button("Authorize") {
-                    if KeychainStore.authorize(account) {
-                        access = .ready
-                        onAuthorized()
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(label, systemImage: access == .locked ? "lock" : "key").font(.headline)
+                Spacer()
+                if access == .ready || access == .locked {
+                    Menu {
+                        Button("Remove key…", role: .destructive) { confirming = true }
+                    } label: {
+                        Label("Key options", systemImage: "ellipsis")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .labelsHidden()
+                    .labelStyle(.iconOnly)
+                    .fixedSize()
+                    .confirmationDialog("Remove the " + label + " key from Keychain?", isPresented: $confirming,
+                                        titleVisibility: .visible) {
+                        Button("Remove key", role: .destructive) {
+                            onClear()
+                            access = KeychainStore.availability(account)
+                        }
                     }
                 }
-                .help("Ask macOS for permission to read this saved key")
+            }
+            switch access {
+            case .locked:
+                HStack {
+                    Text(denied ? "Key saved. Benson still needs access." : "Key saved. Allow Benson to read it from macOS Keychain.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Authorize access") {
+                        denied = !KeychainStore.authorize(account)
+                        access = KeychainStore.availability(account)
+                        onAuthorized()
+                    }
+                    .buttonStyle(SettingsActionStyle())
+                }
             case .ready:
-                Label("Ready", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .help("Benson can read the saved key in Keychain")
-            case .missing, .unavailable:
-                Text("Keychain unavailable").foregroundStyle(.secondary)
+                Label("Saved in Keychain and ready to use", systemImage: "checkmark.circle")
+            case .missing:
+                Text("No key saved")
+                entry()
+            case .unavailable:
+                HStack {
+                    Text("Keychain unavailable")
+                    Button("Retry") { access = KeychainStore.availability(account) }
+                }
             case nil:
-                Text("Checking…").foregroundStyle(.secondary)
+                Text("Checking Keychain…")
             }
         }
         .onAppear { access = KeychainStore.availability(account) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            access = KeychainStore.availability(account)
+        }
     }
 }

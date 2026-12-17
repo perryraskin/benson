@@ -3092,6 +3092,9 @@ public final class WakeAndSTTManager {
             isCommittingCommand = false
         }
         isSteeringCapture = asSteering
+        if viaWakeWord && !manualTrigger {
+            PopoverMetricsState.shared.lastWake = Date()
+        }
         capturedViaWakeWord = viaWakeWord
         capturedViaManualTrigger = manualTrigger
         hasFiredSpeculativeTarget = false

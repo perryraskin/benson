@@ -58,13 +58,18 @@ public final class StatusPillController {
         isScreenRecording: Bool,
         recordingCountdown: Int?,
         isGuideActive: Bool,
-        guideProgressLabel: String
+        guideProgressLabel: String,
+        speech: AppState.SpeechState = .idle
     ) -> String {
         if let cd = recordingCountdown, cd > 0 {
             return "Recording in \(cd)…"
         }
         if isScreenRecording && phase == .sleeping {
             return "Recording"
+        }
+        if phase == .sleeping && !isGuideActive {
+            if speech == .speaking { return "Speaking" }
+            if speech == .preparing { return "Preparing voice" }
         }
         switch phase {
         case .listening:
@@ -93,9 +98,9 @@ public final class StatusPillController {
         appState.$phase
             .combineLatest(appState.$pendingConfirmation, appState.$canUndoLastTask, appState.$backgroundPiPThumbnail)
             .combineLatest(appState.$isScreenRecording, appState.$screenRecordingCountdown)
-            .combineLatest(GuideModeController.shared.$activeSteps)
+            .combineLatest(GuideModeController.shared.$activeSteps, appState.$speechState)
             .receive(on: RunLoop.main)
-            .sink { [weak self] _, _ in
+            .sink { [weak self] _ in
                 self?.sync(appState: appState)
             }
             .store(in: &cancellables)
@@ -235,6 +240,7 @@ public final class StatusPillController {
             || appState.pendingConfirmation != nil
             || appState.isScreenRecording
             || (appState.screenRecordingCountdown ?? 0) > 0
+            || appState.speechState != .idle
             || appState.canUndoLastTask
             || GuideModeController.shared.isActive
     }
@@ -251,6 +257,7 @@ public final class StatusPillController {
         }
         let isUndoChipOnly = appState.canUndoLastTask
             && appState.phase == .sleeping
+            && appState.speechState == .idle
             && !appState.isScreenRecording
             && (appState.screenRecordingCountdown ?? 0) == 0
         if isUndoChipOnly {
@@ -660,6 +667,7 @@ private struct SkydiveStatusWidgetView: View {
     private var isUndoChipOnly: Bool {
         appState.canUndoLastTask
             && appState.phase == .sleeping
+            && appState.speechState == .idle
             && appState.pendingConfirmation == nil
             && !appState.isScreenRecording
             && (appState.screenRecordingCountdown ?? 0) == 0
@@ -673,7 +681,8 @@ private struct SkydiveStatusWidgetView: View {
             isScreenRecording: appState.isScreenRecording,
             recordingCountdown: appState.screenRecordingCountdown,
             isGuideActive: guideController.isActive,
-            guideProgressLabel: guideController.stepProgressLabel
+            guideProgressLabel: guideController.stepProgressLabel,
+            speech: appState.speechState
         )
     }
 
@@ -762,8 +771,8 @@ private struct SkydiveStatusWidgetView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
-                    .contentTransition(.numericText())
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: statusTitle)
+                    .contentTransition(reduceMotion ? .identity : .opacity)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: statusTitle)
             }
             .contentShape(Rectangle())
             .onTapGesture {

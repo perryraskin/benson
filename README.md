@@ -21,6 +21,12 @@ This fork of [kenveroworks/benson](https://github.com/kenveroworks/benson) adds 
 
 [Download Benson 0.5.2 for Apple Silicon](https://github.com/perryraskin/benson/releases/tag/benson-0.5.2). It preserves commands that end with the wake word and confirms New Session with a local chime and on-screen message.
 
+## Settings and voice feedback (source builds)
+
+- **Model & Keys** shows the selected model and all five reasoning levels. A saved key that needs permission offers **Authorize access**. The key’s options menu asks for confirmation before removal.
+- **Voice** shows a live microphone waveform and the latest transcript. “Wake word detected” appears for 2.5 seconds when a wake match starts command capture. Use **Play preview** and **Stop preview** to check your voice and speed. Fish Audio previews use the configured API.
+- The menu shows Benson’s status above Command Bar, New Session, Stop Current Action, Open All Settings, and Quit. The status pill distinguishes speech preparation from playback. Recording and confirmation controls stay available.
+
 ## Wake sensitivity (source builds after 0.5.2)
 
 Open **Settings > Voice > Listening > Wake Sensitivity**. Say “Benson” and wait for the chime.
@@ -37,7 +43,7 @@ The second check requires Earlybird and an installed Parakeet Ultra model. It st
 - **Hands-free local voice ($0):** Native offline speech recognition with a selectable **Voice Engine** picker: **Earlybird-29M** (fast streaming trigger) + optional **Parakeet Ultra** on the Apple Neural Engine (recommended, ~2.5x better on casual speech, with automatic custom vocabulary boosting), built-in **Apple Speech**, or optional cloud refine (**OpenAI** `gpt-4o-mini-transcribe` or **Groq** `whisper-large-v3-turbo`). Includes **Silero VAD** speech detection, opt-in **Smart Turn v3.2** (Beta, ~16 MB CoreML download) to detect when you finish a thought, opt-in **Voice ID** (`wespeaker_v2`, Beta, macOS 15+, ~8 MB, stores only a ~1 KB local fingerprint and zero raw audio), and opt-in **Speaker Echo Cancellation** (`LocalVQE`, Beta, macOS 14.2+, ~19 MB, cancels loud laptop-speaker media via Core Audio Process Tap). Say your wake word once to start a session, keep talking naturally, or redirect Benson mid-task.
 - **Optional offline voice replies:** Build the standalone [Darian Voice](https://github.com/AustinAWay/Darian-Voice) binaries (not bundled in git) and place them in `Resources/Darian/` before running `./scripts/build_app.sh`.
 - **Instant local commands & routines ($0):** Open and close apps or websites (reusing exact-host browser tabs), custom **`shortcuts.md`** voice routines, live voice scrolling, live dictation, YouTube seeking, window tiling, screen recording, and multi-step undo.
-- **Native macOS UI & grounding:** Fixed 1-word, transcription-free floating status pill (hidden from Benson's own screenshots) with a voice-reactive orb and spring animations, warm glass chimes, a silent `Option + Space` Notch Command Bar, active watcher indicator, draining countdown bars on Undo and Confirm, live-streaming adaptive light/dark reply cards (safe inline Markdown, 1-click actions, recall/copy last reply from the menu bar, hover to pause, scroll long replies), stronger grounding (AX BFS + 2x Retina zoom), OCR-snapped semantic on-screen drawings, interactive step-by-step guides, optional **Launch at Login**, and a keyless **Try Demo** preview.
+- **Native macOS UI & grounding:** Transcription-free floating status pill (hidden from Benson's own screenshots) with a voice-reactive orb and spring animations, warm glass chimes, a silent `Option + Space` Notch Command Bar, active watcher indicator, draining countdown bars on Undo and Confirm, live-streaming adaptive light/dark reply cards (safe inline Markdown, 1-click actions, hover to pause, scroll long replies), stronger grounding (AX BFS + 2x Retina zoom), OCR-snapped semantic on-screen drawings, interactive step-by-step guides, optional **Launch at Login**, and a keyless **Try Demo** preview.
 - **Private & secure by default:**
   - Hardened **Local Privacy Shield** excludes password managers and custom blocked apps from ScreenCaptureKit, Accessibility, and OCR, and masks password fields, API keys, JWTs, PEM keys, SSNs, and credit cards locally before upload.
   - API keys are stored only in macOS Keychain.
@@ -63,7 +69,7 @@ open build/Benson.app
 
 ### Keychain access (source builds after 0.5.3)
 
-Benson checks saved keys silently at startup, during New Session, and when handling commands. A locked key stays in Keychain. Open **Settings > Model & Keys** or **Voice > Fish Audio Connection** and click **Authorize** beside a locked key. macOS may ask for permission when you authorize, save, or remove a key. Enter your password only in the macOS dialog.
+Benson checks saved keys silently at startup, during New Session, and when handling commands. A locked key stays in Keychain. Open **Settings > Model & Keys** or **Voice > Fish Audio Connection** and click **Authorize access** beside a locked key. macOS may ask for permission when you authorize, save, or remove a key. Enter your password only in the macOS dialog.
 
 In source builds after 0.5.4, **Ready** means Benson can read the saved key. The provider still validates it when you send a request. **Locked** means the key exists and needs permission. Use **Authorize** without removing or re-entering the key. If a model key is inaccessible, Benson retries once before reporting the problem. Failed lookups no longer persist until restart.
 

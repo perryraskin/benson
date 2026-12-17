@@ -324,6 +324,7 @@ private struct NotchCommandBarView: View {
 
             HStack(spacing: 10) {
                 Image(systemName: viewModel.isSteeringMode ? "arrow.triangle.turn.up.right.diamond.fill" : "waveform")
+                    .contentTransition(.symbolEffect(.replace))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(
                         viewModel.isSteeringMode
@@ -404,8 +405,8 @@ private struct NotchCommandBarView: View {
             isFieldFocused = true
         }
         .scaleEffect(
-            x: viewModel.isExpanded ? 1.0 : 0.90,
-            y: viewModel.isExpanded ? 1.0 : 0.72,
+            x: viewModel.isExpanded ? 1.0 : 0.97,
+            y: viewModel.isExpanded ? 1.0 : 0.94,
             anchor: .top
         )
         .opacity(viewModel.isExpanded ? 1.0 : 0.0)
@@ -414,7 +415,7 @@ private struct NotchCommandBarView: View {
             NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 ? nil
                 : (viewModel.isExpanded
-                   ? .spring(response: 0.26, dampingFraction: 0.84)
+                   ? .smooth(duration: 0.24)
                    : .easeOut(duration: 0.14)),
             value: viewModel.isExpanded
         )

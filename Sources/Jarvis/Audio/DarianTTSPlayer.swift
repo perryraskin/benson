@@ -160,7 +160,7 @@ public final class DarianTTSPlayer {
     }
 
     /// Speak a concise reply in the chosen Darian voice (interrupts any prior speech cleanly).
-    public func speak(_ text: String, voice: DarianVoiceChoice) {
+    public func speak(_ text: String, voice: DarianVoiceChoice, preview: Bool = false) {
         guard voice != .off else { return }
         let cleaned = Self.sanitizeForSpeech(text)
         guard !cleaned.isEmpty else { return }
@@ -171,6 +171,8 @@ public final class DarianTTSPlayer {
         }
 
         stop(unmuteImmediately: false)
+        AppState.shared.previewActive = preview
+        AppState.shared.speechState = .preparing
         generation += 1
         let gen = generation
 
@@ -257,6 +259,8 @@ public final class DarianTTSPlayer {
         activePlayerNode = nil
         activePlayerIsShared = false
         isStreamPlaying = false
+        AppState.shared.speechState = .idle
+        AppState.shared.previewActive = false
         streamStartedPlayback = false
         streamEOFReached = false
         bufferedBytesBeforePlay = 0
@@ -361,6 +365,7 @@ public final class DarianTTSPlayer {
                 node.play()
                 streamStartedPlayback = true
                 isStreamPlaying = true
+                AppState.shared.speechState = .speaking
             }
         } else if !node.isPlaying {
             node.play()
@@ -386,6 +391,7 @@ public final class DarianTTSPlayer {
                 node.play()
                 streamStartedPlayback = true
                 isStreamPlaying = true
+                AppState.shared.speechState = .speaking
             }
             if scheduledBufferCount == 0 {
                 handlePlaybackFinished(expectedGen: expectedGen, didPlayAudio: false)
@@ -416,7 +422,9 @@ public final class DarianTTSPlayer {
             avPlayer.prepareToPlay()
             self.finishBridge = bridge
             self.player = avPlayer
-            if !avPlayer.play() {
+            if avPlayer.play() {
+                AppState.shared.speechState = .speaking
+            } else {
                 self.handlePlaybackFinished(expectedGen: expectedGen, didPlayAudio: false)
             }
         } catch {
@@ -434,6 +442,8 @@ public final class DarianTTSPlayer {
         activePlayerNode = nil
         activePlayerIsShared = false
         isStreamPlaying = false
+        AppState.shared.speechState = .idle
+        AppState.shared.previewActive = false
         streamStartedPlayback = false
         streamEOFReached = false
         bufferedBytesBeforePlay = 0

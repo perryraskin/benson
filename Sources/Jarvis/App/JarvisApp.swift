@@ -114,6 +114,13 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
             state.refreshMemoryUsage()
         }
 
+        state.$speechState
+            .combineLatest(state.$isScreenRecording, state.$screenRecordingCountdown, state.$liveStatusText)
+            .combineLatest(GuideModeController.shared.$activeSteps)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refreshMenuBarAppearance() }
+            .store(in: &cancellables)
+
         state.$phase
             .combineLatest(state.$isWakeListeningEnabled, state.$isSessionAwake, state.$activeWatcherSummary)
             .receive(on: RunLoop.main)
@@ -361,15 +368,21 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
     private func setupMenuBar() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let menu = NSMenu()
-        let actions: [(String, Selector, String)] = [
-            ("Command Bar", #selector(menuNotchBar), ""),
-            ("New Session", #selector(menuNewSession), ""),
-            ("Stop Current Action", #selector(menuEmergencyStop), ""),
-            ("Open All Settings…", #selector(openSettings), ","),
-            ("Quit Benson", #selector(menuQuit), "q")
+        let header = NSMenuItem(title: "Benson", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        menu.addItem(.separator())
+        let actions: [(String, Selector, String, String)] = [
+            ("Command Bar", #selector(menuNotchBar), "", "command"),
+            ("New Session", #selector(menuNewSession), "", "plus.bubble"),
+            ("Stop Current Action", #selector(menuEmergencyStop), "", "stop.circle"),
+            ("Open All Settings…", #selector(openSettings), ",", "gearshape"),
+            ("Quit Benson", #selector(menuQuit), "q", "power")
         ]
-        for (title, action, key) in actions {
+        for (title, action, key, icon) in actions {
+            if action == #selector(openSettings) { menu.addItem(.separator()) }
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            entry.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
             entry.target = self
             menu.addItem(entry)
         }
@@ -436,7 +449,9 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
         let symbolName: String
         switch state.phase {
         case .sleeping:
-            if state.activeWatcherSummary != nil {
+            if state.speechState != .idle {
+                symbolName = "speaker.wave.2"
+            } else if state.activeWatcherSummary != nil {
                 symbolName = "eye.circle.fill"
             } else if !state.isWakeListeningEnabled {
                 symbolName = "waveform.slash"
@@ -449,13 +464,21 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
         case .confirming: symbolName = "exclamationmark.triangle.fill"
         case .error: symbolName = "xmark.circle.fill"
         }
+        let title = StatusPillController.resolvedStatusTitle(
+            phase: state.phase, liveStatusText: state.liveStatusText,
+            isScreenRecording: state.isScreenRecording, recordingCountdown: state.screenRecordingCountdown,
+            isGuideActive: GuideModeController.shared.isActive,
+            guideProgressLabel: GuideModeController.shared.stepProgressLabel, speech: state.speechState)
+        let standby = state.isWakeListeningEnabled ? (state.isSessionAwake ? "Session awake" : "Standby") : "Wake word off"
+        let status = state.phase == .sleeping && title == "Working" ? standby : title
+        statusItem?.menu?.items.first?.title = "Benson  ·  " + status
         if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Benson") {
             img.isTemplate = true
             button.image = img
             button.imagePosition = .imageLeading
         }
         button.title = " Benson"
-        button.toolTip = state.activeWatcherSummary
+        button.toolTip = state.activeWatcherSummary ?? status
     }
 
     @objc private func menuNotchBar() {

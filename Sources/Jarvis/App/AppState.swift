@@ -297,13 +297,14 @@ public enum RollingUsageLedger {
 public final class PopoverMetricsState: ObservableObject {
     public static let shared = PopoverMetricsState()
 
+    @Published var lastWake: Date?
     @Published public var micLevel: Float = 0
     @Published public var lastHeardPreview: String = ""
     @Published public var memoryMB: Int = 0
 
     private nonisolated static let visibilityLock = OSAllocatedUnfairLock(initialState: false)
     private nonisolated static let popoverFrameLock = OSAllocatedUnfairLock<CGRect?>(initialState: nil)
-    private var visibleRefCount: Int = 0
+    @Published private var visibleRefCount: Int = 0
     private var bufferedHeardPreview: String = ""
 
     /// Callback wired by `JarvisAppDelegate` to dismiss the Settings popover and yield focus back to the user's app.
@@ -418,6 +419,12 @@ public final class AppState: ObservableObject {
     public static let shared = AppState()
 
     // Live runtime state
+    public enum SpeechState: Equatable, Sendable {
+        case idle, preparing, speaking
+    }
+
+    @Published var speechState: SpeechState = .idle
+    @Published var previewActive = false
     @Published public var phase: JarvisPhase = .sleeping
     @Published public var isSessionAwake: Bool = false
     @Published public var isWakeListeningEnabled: Bool = true
