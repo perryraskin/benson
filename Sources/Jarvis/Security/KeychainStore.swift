@@ -5,7 +5,7 @@ import Security
 /// with an in-memory read-through cache invalidated on `save`/`delete` to eliminate per-turn Keychain IPC overhead.
 public enum KeychainStore {
     private static let access = NSLock()
-    nonisolated(unsafe) private static var values: [Account: String?] = [:]
+    nonisolated(unsafe) private static var values: [Account: String] = [:]
 
     private static let service = "com.kenveroworks.benson.byok"
     private static let legacyService = "com.jarvis.desktop.byok"
@@ -122,9 +122,32 @@ public enum KeychainStore {
         return (errSecItemNotFound, nil)
     }
 
+    enum Availability: Equatable {
+        case ready, locked, missing, unavailable
+    }
+
+    static func availability(_ account: Account) -> Availability {
+        if load(account) != nil { return .ready }
+        return access.withLock {
+            if values[account] != nil { return .ready }
+            let (status, _) = read(account, secret: false, interactive: false) { query, _ in
+                SecItemCopyMatching(query as CFDictionary, nil)
+            }
+            return availabilityAfterFailedRead(metadata: status)
+        }
+    }
+
+    static func availabilityAfterFailedRead(metadata: OSStatus) -> Availability {
+        switch metadata {
+        case errSecSuccess, errSecInteractionNotAllowed, errSecAuthFailed: return .locked
+        case errSecItemNotFound: return .missing
+        default: return .unavailable
+        }
+    }
+
     public static func exists(_ account: Account) -> Bool {
         access.withLock {
-            if let cached = values[account] { return cached != nil }
+            if values[account] != nil { return true }
             let (status, _) = read(account, secret: false, interactive: false) { query, _ in
                 SecItemCopyMatching(query as CFDictionary, nil)
             }
@@ -142,12 +165,12 @@ public enum KeychainStore {
 
     private static func fetch(_ account: Account, interactive: Bool) -> String? {
         access.withLock {
-            if let cached = values[account], !interactive || cached != nil { return cached }
+            if let cached = values[account] { return cached }
             let (status, value) = read(account, secret: true, interactive: interactive) { query, result in
                 SecItemCopyMatching(query as CFDictionary, &result)
             }
-            if status == errSecSuccess || status == errSecItemNotFound {
-                values[account] = .some(value)
+            if status == errSecSuccess, let value {
+                values[account] = value
             }
             return value
         }
@@ -174,7 +197,7 @@ public enum KeychainStore {
             }
         }
         if firstError == errSecSuccess {
-            values[account] = .some(nil)
+            values.removeValue(forKey: account)
         }
         return firstError
     }

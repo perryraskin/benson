@@ -30,7 +30,7 @@ public struct SettingsView: SettingsContainer {
     @State private var groqKeyInput: String = ""
     @State private var groqStatusNote: String = ""
     @State private var newBlockedAppInput: String = ""
-    @State private var lockedKeys: Set<KeychainStore.Account> = []
+    @State private var keyAccess: [KeychainStore.Account: KeychainStore.Availability] = [:]
     @State private var keyStatusNote: String = ""
     @State private var mcpCopiedNote: Bool = false
     @State private var manualCommand: String = ""
@@ -514,18 +514,21 @@ public struct SettingsView: SettingsContainer {
                 .frame(width: 84, alignment: .leading)
 
             if isSaved && input.wrappedValue.isEmpty {
-                if lockedKeys.contains(account) {
+                if keyAccess[account] == .locked {
                     Label("Locked", systemImage: "lock.fill").foregroundStyle(.secondary)
                     Button("Authorize") {
                         if KeychainStore.authorize(account) {
-                            lockedKeys.remove(account)
+                            keyAccess[account] = .ready
                             appState.refreshKeychainStatus()
                         }
                     }
                     .help("Ask macOS for permission to read this saved key")
+                } else if keyAccess[account] == .ready {
+                    Label("Ready", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                        .help("Benson can read the saved key in Keychain")
                 } else {
-                    Label("Saved in Keychain", systemImage: "checkmark.circle.fill")
-                        .font(.subheadline)
+                    Text(keyAccess[account] == nil ? "Checking…" : "Keychain unavailable")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -543,11 +546,7 @@ public struct SettingsView: SettingsContainer {
             }
         }
         .task(id: isSaved ? account : nil) {
-            if isSaved && KeychainStore.load(account) == nil {
-                lockedKeys.insert(account)
-            } else {
-                lockedKeys.remove(account)
-            }
+            keyAccess[account] = isSaved ? KeychainStore.availability(account) : nil
         }
     }
 

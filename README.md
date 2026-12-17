@@ -65,6 +65,8 @@ open build/Benson.app
 
 Benson checks saved keys silently at startup, during New Session, and when handling commands. A locked key stays in Keychain. Open **Settings > Model & Keys** or **Voice > Fish Audio Connection** and click **Authorize** beside a locked key. macOS may ask for permission when you authorize, save, or remove a key. Enter your password only in the macOS dialog.
 
+In source builds after 0.5.4, **Ready** means Benson can read the saved key. The provider still validates it when you send a request. **Locked** means the key exists and needs permission. Use **Authorize** without removing or re-entering the key. If a model key is inaccessible, Benson retries once before reporting the problem. Failed lookups no longer persist until restart.
+
 Keep the same signing certificate across local builds. The build script recognizes a certificate named `Benson Local Dev`. Reusing its name with a new certificate creates a different signing identity.
 
 For Fish Audio, open **Voice**, choose **Fish Audio**, then add your voice reference ID and API key under **Fish Audio Connection**. Adjust **Speech Speed** and use **Play Preview** to hear the result. Benson stores the key in macOS Keychain and sends reply text to Fish Audio for synthesis.

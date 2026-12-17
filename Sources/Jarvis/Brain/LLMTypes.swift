@@ -437,7 +437,7 @@ public enum LLMClientError: Error, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .missingAPIKey: return "No API key saved. Open Benson menu to add your Anthropic, OpenAI, or Custom key."
+        case .missingAPIKey: return "The request has no API key. Open the Benson menu and check access in Model & Keys."
         case .invalidEndpoint(let url): return "Invalid Custom endpoint URL: \(url)"
         case .invalidResponse(let detail): return "Invalid model output: \(detail)"
         case .httpError(let code, let body): return "API HTTP \(code): \(body.prefix(240))"

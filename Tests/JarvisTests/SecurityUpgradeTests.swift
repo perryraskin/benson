@@ -15,6 +15,20 @@ private final class SendableHandlePair: @unchecked Sendable {
 
 final class SecurityUpgradeTests: XCTestCase {
 
+    func testOpenAIKeyAccessMessages() {
+        for status in [errSecSuccess, errSecAuthFailed, errSecInteractionNotAllowed] {
+            let access = KeychainStore.availabilityAfterFailedRead(metadata: status)
+            XCTAssertEqual(access, .locked)
+            let message = JarvisOrchestrator.providerAccessMessage(.openAI, availability: access)
+            XCTAssertTrue(message.contains("OpenAI key is saved"))
+            XCTAssertTrue(message.contains("Authorize"))
+            XCTAssertFalse(message.contains("add"))
+        }
+        XCTAssertEqual(KeychainStore.availabilityAfterFailedRead(metadata: errSecNotAvailable), .unavailable)
+        XCTAssertEqual(KeychainStore.availabilityAfterFailedRead(metadata: errSecItemNotFound), .missing)
+        XCTAssertTrue(JarvisOrchestrator.providerAccessMessage(.openAI, availability: .missing).contains("add"))
+    }
+
     func testAutomaticKeychainReadsCannotPrompt() {
         for secret in [false, true] {
             for account in KeychainStore.Account.allCases {

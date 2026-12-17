@@ -1633,11 +1633,28 @@ public final class JarvisOrchestrator {
         }
 
         // ── Tier 1–3: Provider-Routed Streaming Loop ──
-        guard let route = resolveProviderRoute() else {
+        var resolved = resolveProviderRoute()
+        if resolved == nil {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, isTaskStillCurrent(taskID) else {
+                cancelDraftIfUnused()
+                return
+            }
+            state.refreshKeychainStatus()
+            resolved = resolveProviderRoute()
+        }
+        guard let route = resolved else {
             cancelDraftIfUnused()
             state.phase = .error
+            let provider = state.providerChoice
+            let account: KeychainStore.Account = switch provider {
+            case .openAI: .openAI
+            case .anthropic, .auto: .anthropic
+            case .custom: .custom
+            }
+            let availability = KeychainStore.availability(account)
             state.showReply(
-                "Open Model & Keys to authorize a locked key or add an API key.",
+                Self.providerAccessMessage(provider, availability: availability),
                 autoHideAfter: 5.0,
                 actionLabel: "Model & Keys"
             ) {
@@ -5726,6 +5743,20 @@ public final class JarvisOrchestrator {
         }
     }
 
+    nonisolated static func providerAccessMessage(_ provider: LLMProviderChoice, availability: KeychainStore.Availability) -> String {
+        let name = provider == .auto ? "Anthropic" : provider.displayName
+        switch availability {
+        case .locked:
+            return "Your \(name) key is saved. Click Authorize beside it in Model & Keys."
+        case .missing:
+            return "No \(name) key found. Open Model & Keys to add one."
+        case .unavailable:
+            return "Keychain is unavailable. Unlock your Mac and try again."
+        case .ready:
+            return "Your \(name) key is available. Check the model settings and retry."
+        }
+    }
+
     private func resolveProviderRoute() -> ProviderRoute? {
         let state = AppState.shared
         func anthropicRoute() -> ProviderRoute? {
@@ -5776,10 +5807,12 @@ public final class JarvisOrchestrator {
 
         switch state.providerChoice {
         case .anthropic, .auto:
-            if state.hasAnthropicKey { return anthropicRoute() }
+            if let route = anthropicRoute() { return route }
+            if state.hasAnthropicKey || KeychainStore.exists(.anthropic) { return nil }
             return openAIRoute() ?? customRoute()
         case .openAI:
-            if state.hasOpenAIKey { return openAIRoute() }
+            if let route = openAIRoute() { return route }
+            if state.hasOpenAIKey || KeychainStore.exists(.openAI) { return nil }
             return anthropicRoute() ?? customRoute()
         case .custom:
             if state.hasCustomKey { return customRoute() }
