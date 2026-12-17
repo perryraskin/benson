@@ -30,7 +30,6 @@ public struct SettingsView: SettingsContainer {
     @State private var groqKeyInput: String = ""
     @State private var groqStatusNote: String = ""
     @State private var newBlockedAppInput: String = ""
-    @State private var keyAccess: [KeychainStore.Account: KeychainStore.Availability] = [:]
     @State private var keyStatusNote: String = ""
     @State private var mcpCopiedNote: Bool = false
     @State private var manualCommand: String = ""
@@ -514,23 +513,8 @@ public struct SettingsView: SettingsContainer {
                 .frame(width: 84, alignment: .leading)
 
             if isSaved && input.wrappedValue.isEmpty {
-                if keyAccess[account] == .locked {
-                    Label("Locked", systemImage: "lock.fill").foregroundStyle(.secondary)
-                    Button("Authorize") {
-                        if KeychainStore.authorize(account) {
-                            keyAccess[account] = .ready
-                            appState.refreshKeychainStatus()
-                        }
-                    }
-                    .help("Ask macOS for permission to read this saved key")
-                } else if keyAccess[account] == .ready {
-                    Label("Ready", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                        .help("Benson can read the saved key in Keychain")
-                } else {
-                    Text(keyAccess[account] == nil ? "Checking…" : "Keychain unavailable")
-                        .foregroundStyle(.secondary)
-                }
+                SavedKeyStatus(account: account, onAuthorized: appState.refreshKeychainStatus)
+                    .id(account)
                 Spacer()
                 Button("Remove", role: .destructive, action: onClear)
                     .buttonStyle(DestructiveButtonStyle(compact: true))
@@ -544,9 +528,6 @@ public struct SettingsView: SettingsContainer {
                     .buttonStyle(PrimaryButtonStyle(compact: true))
                     .disabled(input.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-        }
-        .task(id: isSaved ? account : nil) {
-            keyAccess[account] = isSaved ? KeychainStore.availability(account) : nil
         }
     }
 
@@ -1859,5 +1840,36 @@ private struct PopoverLiveMicRow: View {
                 .lineLimit(1)
                 .truncationMode(.head)
         }
+    }
+}
+
+private struct SavedKeyStatus: View {
+    let account: KeychainStore.Account
+    let onAuthorized: () -> Void
+    @State private var access: KeychainStore.Availability?
+
+    var body: some View {
+        Group {
+            switch access {
+            case .locked:
+                Label("Locked", systemImage: "lock.fill").foregroundStyle(.secondary)
+                Button("Authorize") {
+                    if KeychainStore.authorize(account) {
+                        access = .ready
+                        onAuthorized()
+                    }
+                }
+                .help("Ask macOS for permission to read this saved key")
+            case .ready:
+                Label("Ready", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .help("Benson can read the saved key in Keychain")
+            case .missing, .unavailable:
+                Text("Keychain unavailable").foregroundStyle(.secondary)
+            case nil:
+                Text("Checking…").foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { access = KeychainStore.availability(account) }
     }
 }
