@@ -147,6 +147,10 @@ for helper in "${HELPERS_DIR}"/darian-*(N); do
   codesign "${HELPER_SIGN_ARGS[@]}" "${helper}"
 done
 
+if [[ "$SIGN_IDENTITY" == "Benson Local Dev" ]]; then
+  zsh scripts/embed_keychain.zsh "$APP_DIR" "$SIGN_IDENTITY"
+fi
+
 codesign "${SIGN_ARGS[@]}" "${APP_DIR}"
 codesign --verify --strict --deep "${APP_DIR}"
 

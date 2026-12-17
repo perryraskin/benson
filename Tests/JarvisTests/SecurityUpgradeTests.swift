@@ -15,6 +15,16 @@ private final class SendableHandlePair: @unchecked Sendable {
 
 final class SecurityUpgradeTests: XCTestCase {
 
+    func testKeychainPeerRequirements() {
+        let certificate = String(repeating: "AB", count: 20)
+        for id in [KeychainBridge.appID, KeychainBridge.serviceID] {
+            let rule = KeychainBridge.requirement(identifier: id, fingerprint: certificate)
+            XCTAssertEqual(rule, "identifier \"\(id)\" and certificate leaf = H\"\(certificate)\"")
+            XCTAssertNil(KeychainBridge.requirement(identifier: id, fingerprint: ""))
+            XCTAssertNil(KeychainBridge.requirement(identifier: id, fingerprint: String(repeating: "Z", count: 40)))
+        }
+    }
+
     func testOpenAIKeyAccessMessages() {
         for status in [errSecSuccess, errSecAuthFailed, errSecInteractionNotAllowed] {
             let access = KeychainStore.availabilityAfterFailedRead(metadata: status)

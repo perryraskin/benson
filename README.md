@@ -81,6 +81,10 @@ open build/Benson.app
 
 ### Keychain access (source builds after 0.5.3)
 
+Local builds signed with `Benson Local Dev` from 0.5.11 use a signed XPC service named **BensonKeychain**. Benson and its helper check each other’s bundle ID and signing certificate. The build reuses the installed helper when its sources and signing identity match. Routine app updates then keep the same Keychain identity.
+
+On the first upgrade, click **Authorize access** for each saved key. Choose **Always Allow** in the macOS prompt for BensonKeychain to retain access. Changing the helper or certificate, resetting Keychain permissions, or switching to another distribution may require approval again.
+
 Benson checks saved keys silently at startup, during New Session, and when handling commands. A locked key stays in Keychain. Open **Settings > Model & Keys** or **Voice > Fish Audio Connection** and click **Authorize access** beside a locked key. macOS may ask for permission when you authorize, save, or remove a key. Enter your password only in the macOS dialog.
 
 In source builds after 0.5.4, **Ready** means Benson can read the saved key. The provider still validates it when you send a request. **Locked** means the key exists and needs permission. Use **Authorize** without removing or re-entering the key. If a model key is inaccessible, Benson retries once before reporting the problem. Failed lookups no longer persist until restart.
