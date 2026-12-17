@@ -1436,7 +1436,7 @@ public final class JarvisOrchestrator {
         AppState.shared.appendLog("Session cleared (clean slate)")
         if showConfirmation {
             SoundCuePlayer.shared.play(.done)
-            AppState.shared.showReply("Started a fresh session.", autoHideAfter: 2.2)
+            AppState.shared.showReply("Started a fresh session.", autoHideAfter: 2.2, speak: false)
         }
     }
 
