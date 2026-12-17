@@ -279,6 +279,10 @@ private final class AudioRequestBox: @unchecked Sendable {
         pcmRing.read(from: rawStart, to: end, earliestBound: muteEndCursor)
     }
 
+    func silenceDurationMs() -> Int {
+        lock.withLock { max(0, Int((CFAbsoluteTimeGetCurrent() - lastSpeechAt) * 1000)) }
+    }
+
     func pausedWakeAudio() -> (samples: [Int16], speechEnd: CFAbsoluteTime)? {
         lock.withLock {
             guard !isMutedForTTS, lastSpeechAt > 0, CFAbsoluteTimeGetCurrent() - lastSpeechAt >= 0.35 else { return nil }
@@ -1139,11 +1143,13 @@ public final class WakeAndSTTManager {
     private var usingModernAnalyzer: Bool = false
     private var usingEarlybird: Bool = false
     private var wakeCheck: Task<Void, Never>?
+    private var idleResetPending = false
     private var latestEarlybirdUpdate: EarlybirdUpdate? {
         didSet {
             if latestEarlybirdUpdate == nil || oldValue?.text != latestEarlybirdUpdate?.text {
                 wakeCheck?.cancel()
                 wakeCheck = nil
+                idleResetPending = false
             }
         }
     }
@@ -1159,7 +1165,11 @@ public final class WakeAndSTTManager {
     private var sessionGeneration: Int = 0
     private var isCommandActive = false {
         didSet {
-            if isCommandActive { wakeCheck?.cancel() }
+            if isCommandActive {
+                wakeCheck?.cancel()
+                wakeCheck = nil
+                idleResetPending = false
+            }
             requestBox.setCommandActive(isCommandActive)
             EarlybirdLocalSTT.shared.setCommandActive(isCommandActive)
             syncEarlybirdGuessGate()
@@ -2410,6 +2420,10 @@ public final class WakeAndSTTManager {
 
     private func handleEarlybirdIdleSilence() {
         guard isRunning, usingEarlybird, !isCommandActive, AppState.shared.phase != .confirming else { return }
+        if wakeCheck != nil {
+            idleResetPending = true
+            return
+        }
         resetSmartTurnPauseState(clearAudio: true)
         EarlybirdLocalSTT.shared.resetStream()
         requestBox.resetEarlybirdGate()
@@ -2460,8 +2474,17 @@ public final class WakeAndSTTManager {
         let word = state.wakeWord
         let sensitivity = state.wakeSensitivity
         wakeCheck = Task { @MainActor [weak self] in
-            for _ in 0..<6 {
-                try? await Task.sleep(for: .milliseconds(150))
+            defer {
+                if let self, !Task.isCancelled {
+                    self.wakeCheck = nil
+                    if self.idleResetPending && self.requestBox.silenceDurationMs() >= 1500 {
+                        self.handleEarlybirdIdleSilence()
+                    }
+                    self.idleResetPending = false
+                }
+            }
+            for _ in 0..<12 {
+                try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled, let self, self.sessionGeneration == generation,
                       self.canCheckWake, state.wakeWord == word, state.wakeSensitivity == sensitivity else { return }
                 guard let audio = self.requestBox.pausedWakeAudio() else { continue }
@@ -2475,6 +2498,7 @@ public final class WakeAndSTTManager {
                     if self.canCheckWake && !state.isSessionAwake { ParakeetLocalSTT.shared.unloadFromMemory() }
                     return
                 }
+                state.appendLog("Wake confirmed locally by Parakeet")
                 state.isSessionAwake = true
                 self.resetOpenSessionIdleTimer()
                 self.activateCommandCapture(initialCommand: "", asSteering: false, viaWakeWord: true, baseline: text)
@@ -2541,7 +2565,6 @@ public final class WakeAndSTTManager {
 
         // 2. Prosodic Acoustic VAD endpointing:
         // - Pure live scroll resets ultra-fast (240 ms) so follow-up "more / up" works back-to-back seamlessly!
-        // - Earlybird-29M is already −90 ms ahead -> ultra-snappy 320 ms on complete >=4-word commands!
         // - Generous 2200 ms on trailing connectors/fillers ("and", "of", "uh", "um") so we never cut mid-thought
         var targetSilenceMs: Int
         if isLiveScrollingPure && liveScrolledStepCount > 0 {
@@ -2555,9 +2578,9 @@ public final class WakeAndSTTManager {
         } else if wordCount <= 2 {
             targetSilenceMs = usingEarlybird ? 700 : 820
         } else if wordCount == 3 {
-            targetSilenceMs = usingEarlybird ? 540 : 680
+            targetSilenceMs = usingEarlybird ? 620 : 680
         } else {
-            targetSilenceMs = usingEarlybird ? 460 : 480
+            targetSilenceMs = 620
         }
 
         // Optional CoreML Smart Turn v3.2 prosodic end-of-turn detector (runs at most once per pause).
@@ -2592,7 +2615,7 @@ public final class WakeAndSTTManager {
             }
             if let prob = smartTurnLastProb {
                 let adjusted = Int(SmartTurnController.adjustedSilenceMs(baseMs: Double(targetSilenceMs), probability: prob).rounded())
-                targetSilenceMs = (isTrailing && prob < 0.72) ? max(targetSilenceMs, adjusted) : adjusted
+                targetSilenceMs = isTrailing ? max(targetSilenceMs, adjusted) : max(420, adjusted)
             }
         }
 
@@ -2601,6 +2624,7 @@ public final class WakeAndSTTManager {
             ? Int((now - smartTurnStartedAt) * 1000.0)
             : 0
         if silenceMs >= targetSilenceMs
+            && requestBox.silenceDurationMs() >= targetSilenceMs
             && sinceTextMs >= minSinceTextMs
             && !hasSentEndAudioFlush
             && (smartTurnTask == nil || smartTurnElapsedMs >= 120) {
@@ -2770,7 +2794,7 @@ public final class WakeAndSTTManager {
                     lastNormalizedCommand = ""
                     lastCommandChangedAt = CFAbsoluteTimeGetCurrent()
                     SoundCuePlayer.shared.play(.wake)
-                    resetSilenceCommitTimer(ms: 3800)
+                    resetSilenceCommitTimer(ms: 5500)
                     return
                 }
             }
@@ -3148,7 +3172,7 @@ public final class WakeAndSTTManager {
             StatusPillController.shared.syncNow(appState: AppState.shared)
         }
 
-        let waitMs: UInt64 = latestCommandText.isEmpty ? 3800 : Self.recommendedSilenceMs(for: latestCommandText)
+        let waitMs: UInt64 = latestCommandText.isEmpty ? 5500 : Self.recommendedSilenceMs(for: latestCommandText)
         resetSilenceCommitTimer(ms: waitMs)
     }
 
@@ -3156,9 +3180,18 @@ public final class WakeAndSTTManager {
         silenceTimer?.cancel()
         let gen = sessionGeneration
         silenceTimer = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: ms * 1_000_000)
-            guard !Task.isCancelled, let self, self.isCommandActive, self.sessionGeneration == gen else { return }
-            self.commitCommand()
+            try? await Task.sleep(for: .milliseconds(ms))
+            guard let self else { return }
+            var extra = 0
+            while !Task.isCancelled && self.isCommandActive && self.sessionGeneration == gen {
+                if self.hasSentEndAudioFlush || self.capturedViaPushToTalk
+                    || !Self.deferFallback(silenceMs: self.requestBox.silenceDurationMs(), extraMs: extra) {
+                    self.commitCommand()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+                extra += 100
+            }
         }
     }
 
@@ -3347,6 +3380,10 @@ public final class WakeAndSTTManager {
             if !steering && AppState.shared.phase == .listening && !JarvisOrchestrator.shared.hasRunningTask {
                 AppState.shared.phase = .sleeping
                 AppState.shared.liveStatusText = ""
+                if wasWakeCaptured && !wasPTT {
+                    AppState.shared.appendLog("Wake timed out without a command")
+                    AppState.shared.showReply("Didn’t catch that. Please repeat your request.", autoHideAfter: 2.5, speak: false)
+                }
             }
             resetSessionSafely()
             return
@@ -3723,6 +3760,9 @@ public final class WakeAndSTTManager {
                         self.isCommittingCommand = false
                         AppState.shared.appendLog("STT (\(silence.label) \(silence.latencyMs)ms): empty/silence — dropped")
                         self.resetPhaseToSleepingIfIdle()
+                        if wasWakeCaptured && AppState.shared.phase == .sleeping {
+                            AppState.shared.showReply("Didn’t catch that. Please repeat your request.", autoHideAfter: 2.5, speak: false)
+                        }
                         return
                     }
                     guard !resolvedCmd.isEmpty else {
@@ -4601,13 +4641,24 @@ public final class WakeAndSTTManager {
         return true
     }
 
+    nonisolated static func deferFallback(silenceMs: Int, extraMs: Int) -> Bool {
+        silenceMs < 500 && extraMs < 1600
+    }
+
     public nonisolated static func hasTrailingContinuationWord(_ partialCommand: String) -> Bool {
-        let lastWord = partialCommand
-            .lowercased()
-            .split { !$0.isLetter }
-            .last
-            .map(String.init) ?? ""
-        return trailingContinuationWords.contains(lastWord)
+        let words = partialCommand.lowercased().split { !$0.isLetter && $0 != "'" && $0 != "’" }
+        guard let last = words.last else { return false }
+        let pair = words.suffix(2).joined(separator: " ")
+        switch pair {
+        case "undo that", "undo this", "repeat that", "stop that", "minimize this", "minimize that",
+             "is this", "is that", "what's this", "what's that", "what’s this", "what’s that":
+            return false
+        case "can you", "could you", "will you", "would you", "show me",
+             "tell me", "help me", "i need", "i want", "you please", "you to":
+            return true
+        default:
+            return trailingContinuationWords.contains(String(last))
+        }
     }
 
     /// Fallback silence timer (when ambient room noise keeps VAD open):
@@ -5053,6 +5104,13 @@ public final class WakeAndSTTManager {
                 }
             }
             if endIdx + 1 < tokens.count, isInlineGap(tokens[endIdx].range.upperBound, tokens[endIdx + 1].range.lowerBound) {
+                if startIdx == 0, tokens.count >= 3, wakeTokens == ["benson"],
+                   ["vincent", "penson", "vinson", "venson", "vensen", "bentsin"].contains(tokens[0].text.lowercased()) {
+                    let lead = tokens.dropFirst().prefix(2).map { $0.text.lowercased() }.joined(separator: " ")
+                    if ["can you", "could you", "would you", "will you", "i need", "what is", "what time",
+                        "how do", "show me", "tell me"].contains(lead),
+                       isInlineGap(tokens[1].range.upperBound, tokens[2].range.lowerBound) { return true }
+                }
                 let nextNorm = normalizeWakeLetters(tokens[endIdx + 1].text)
                 if wakeCoreActionVerbs.contains(nextNorm) {
                     return true
@@ -5077,7 +5135,8 @@ public final class WakeAndSTTManager {
             let targetLetters = normalizeWakeLetters(target)
             for i in 0..<tokens.count {
                 let allowNearMiss = includeNearMisses || hasGatedNearMissContext(startIdx: i, endIdx: i)
-                if matchesWakeToken(tokens[i].text, wakeWord: target, includeNearMisses: allowNearMiss) {
+                if matchesWakeToken(tokens[i].text, wakeWord: target, includeNearMisses: allowNearMiss)
+                    || (allowNearMiss && target == "benson" && ["vinson", "venson", "vensen", "bentsin"].contains(tokens[i].text.lowercased())) {
                     record(tokens[i].range)
                 }
                 // Split-word STT support for >= 6-letter wake words ("ella nor" -> "Eleanor", "jar vis" -> "Jarvis")

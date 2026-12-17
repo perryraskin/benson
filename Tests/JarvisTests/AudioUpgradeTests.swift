@@ -68,6 +68,32 @@ final class AudioUpgradeTests: XCTestCase {
 
     // MARK: - 2. Wake-Word Recall (b/p Sound Class & Gated Near-Misses)
 
+    func testBensonInlineWakeRequests() {
+        for name in ["Vincent", "Vinson", "Venson", "Penson"] {
+            for request in ["can you check this", "what time is it", "tell me the weather"] {
+                let input = "\(name), \(request)"
+                XCTAssertEqual(WakeAndSTTManager.extractAfterWakeWord(in: input, wakeWord: "benson"), request)
+                XCTAssertNil(WakeAndSTTManager.extractAfterWakeWord(in: input, wakeWord: "benson", exactOnly: true))
+            }
+        }
+        for input in ["Vincent", "Vincent went home", "Vincent can swim", "Call Vincent. Can you help?",
+                      "Vincent. Can you help?", "Vincent, can. You", "ask Vincent can you help"] {
+            XCTAssertNil(WakeAndSTTManager.extractAfterWakeWord(in: input, wakeWord: "benson"))
+        }
+    }
+
+    func testTurnTimingDistinguishesRequestsFromPauses() {
+        for partial in ["Could you", "Can you please", "I need you to", "Show me", "Tell me"] {
+            XCTAssertEqual(WakeAndSTTManager.recommendedSilenceMs(for: partial), 2500)
+        }
+        for command in ["Undo that", "Minimize this", "What is this?", "Repeat that."] {
+            XCTAssertEqual(WakeAndSTTManager.recommendedSilenceMs(for: command), 1100)
+        }
+        XCTAssertTrue(WakeAndSTTManager.deferFallback(silenceMs: 30, extraMs: 0))
+        XCTAssertFalse(WakeAndSTTManager.deferFallback(silenceMs: 550, extraMs: 0))
+        XCTAssertFalse(WakeAndSTTManager.deferFallback(silenceMs: 30, extraMs: 1600))
+    }
+
     func testIsolatedWakeCandidates() {
         for name in ["Vincent.", "Vinson", "Hey Venson", "Penson", "Bentsin"] {
             XCTAssertNotNil(WakeAndSTTManager.wakeCandidate(name, wakeWord: "Benson"))

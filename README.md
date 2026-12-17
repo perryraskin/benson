@@ -41,11 +41,15 @@ Benson marks wake-word, push-to-talk and typed requests as direct even after rem
 
 ## Wake sensitivity (source builds after 0.5.2)
 
-Open **Settings > Voice > Listening > Wake Sensitivity**. Say “Benson” and wait for the chime.
+Open **Settings > Voice > Listening > Wake Sensitivity** to choose how closely speech must match the wake word.
 
 - **Strict** requires the exact wake word to start a session.
 - **Balanced** (default) keeps normal wake matching. If Earlybird hears a similar name alone, Parakeet Ultra checks up to 3 seconds of audio locally after a pause. “Vincent” alone needs a second reading of “Benson” or a close spelling.
 - **High** also accepts selected sound-alikes when both models agree. Use Balanced if someone named Vincent triggers Benson.
+
+Say “Benson, can you check this?” in one breath, or pause after “Benson.” After the chime, you have 5.5 seconds to start your request. Balanced and High recognize selected sound-alikes at the start of direct requests such as “Vincent, can you…” Strict keeps exact matching.
+
+Benson waits longer after unfinished phrases such as “could you” and responds sooner to complete requests like “undo that.” If voice activity resumes before the fallback timer expires, Benson gives the transcript up to 1.6 extra seconds to catch up. An empty wake capture shows a quiet retry message.
 
 The second check requires Earlybird and an installed Parakeet Ultra model. It starts an empty listening session. It never runs the second transcript as a command.
 
