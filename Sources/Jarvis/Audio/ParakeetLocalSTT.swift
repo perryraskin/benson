@@ -316,6 +316,7 @@ public final class ParakeetLocalSTT {
         pcm16k: [Int16],
         wakeWord: String,
         capturedViaWakeWord: Bool,
+        preserveWakeWord: Bool = false,
         memorySnippet: String? = nil,
         frontmostApp: String? = nil,
         windowTitle: String? = nil,
@@ -354,7 +355,7 @@ public final class ParakeetLocalSTT {
             AppState.shared.isParakeetLoadedInRAM = await worker.isLoaded()
             let elapsed = start.duration(to: clock.now)
             let ms = Int(Double(elapsed.components.seconds) * 1000.0 + Double(elapsed.components.attoseconds) / 1e15)
-            let cleaned = CloudSTTClient.cleanCloudTranscript(
+            let cleaned = preserveWakeWord ? raw : CloudSTTClient.cleanCloudTranscript(
                 raw,
                 wakeWord: wakeWord,
                 capturedViaWakeWord: capturedViaWakeWord

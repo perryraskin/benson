@@ -122,7 +122,7 @@ public struct SettingsView: SettingsContainer {
         }
         SettingsGroup("Voice", systemImage: "waveform") {
             voiceReplyCard.indexed("Voice Reply", tags: ["speech speed", "Fish Audio", "Darian", "voice preview"])
-            listeningCard.indexed("Listening", tags: ["wake word", "voice engine", "Parakeet", "microphone"])
+            listeningCard.indexed("Listening", tags: ["wake word", "wake sensitivity", "voice engine", "Parakeet", "microphone"])
         }
         SettingsGroup("Privacy & Permissions", systemImage: "hand.raised") {
             privacyCard.indexed("Local Privacy Shield", tags: ["background mode", "blocked apps", "redaction"])
@@ -558,6 +558,23 @@ public struct SettingsView: SettingsContainer {
                     .frame(width: 120)
                     .focused($focusedField, equals: .wakeWord)
             }
+
+            settingsMenu("Wake Sensitivity", selection: $appState.wakeSensitivity,
+                         options: WakeSensitivity.allCases, label: { $0.rawValue.capitalized })
+            Group {
+                if appState.wakeSensitivity == .strict {
+                    Text("Only the exact wake word starts a session.")
+                } else if !appState.isParakeetInstalled || !appState.sttMode.usesEarlybirdTriggerWhenAvailable {
+                    Text("Use Earlybird with Parakeet Ultra installed to double-check similar names.")
+                } else if appState.wakeSensitivity == .high {
+                    Text("Both models can agree on a similar name. This may cause extra wakes.")
+                } else {
+                    Text("Parakeet checks similar names after a pause.")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
 
             PopoverLiveMicRow()
 

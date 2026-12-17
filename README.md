@@ -21,6 +21,16 @@ This fork of [kenveroworks/benson](https://github.com/kenveroworks/benson) adds 
 
 [Download Benson 0.5.2 for Apple Silicon](https://github.com/perryraskin/benson/releases/tag/benson-0.5.2). It preserves commands that end with the wake word and confirms New Session with a local chime and on-screen message.
 
+## Wake sensitivity (source builds after 0.5.2)
+
+Open **Settings > Voice > Listening > Wake Sensitivity**. Say “Benson” and wait for the chime.
+
+- **Strict** requires the exact wake word to start a session.
+- **Balanced** (default) keeps normal wake matching. If Earlybird hears a similar name alone, Parakeet Ultra checks up to 3 seconds of audio locally after a pause. “Vincent” alone needs a second reading of “Benson” or a close spelling.
+- **High** also accepts selected sound-alikes when both models agree. Use Balanced if someone named Vincent triggers Benson.
+
+The second check requires Earlybird and an installed Parakeet Ultra model. It starts an empty listening session. It never runs the second transcript as a command.
+
 ## Features
 
 - **Fast & low cost (BYOK):** Often faster than Skydive on common tasks, and at parity across most everyday desktop workflows (outside real-time games). Runs best with **Anthropic Claude Haiku 5.5** *(Recommended)* or **OpenAI GPT-6 Luna** (stateless `store: false`), with opt-in **Deep Model Escalation** (Sonnet 5.5 / Sol on hard or stuck turns), **OpenAI Fast Mode** (`service_tier: fast`, ~2x token cost), **OpenAI WebSocket Mode (Beta)** (persistent connection with automatic REST fallback), **Speculative Open-Mic Overlap**, and custom/local endpoints (**Ollama**, **LM Studio**, **MLX**, **OpenRouter**, plus a 1-click **Vercel DeepSeek 1k/s** preset) under Advanced. Uses a faster static-screen and Turn-1 pipeline, adaptive screenshot resolution (`1024px` routine, `1280px` detail/annotations), and deterministic prompt caching.

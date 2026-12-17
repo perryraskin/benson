@@ -279,6 +279,19 @@ private final class AudioRequestBox: @unchecked Sendable {
         pcmRing.read(from: rawStart, to: end, earliestBound: muteEndCursor)
     }
 
+    func pausedWakeAudio() -> (samples: [Int16], speechEnd: CFAbsoluteTime)? {
+        lock.withLock {
+            guard !isMutedForTTS, lastSpeechAt > 0, CFAbsoluteTimeGetCurrent() - lastSpeechAt >= 0.35 else { return nil }
+            let start = max(lastCommittedCursor, lastSpeechOnsetCursor)
+            guard pcmRing.totalWritten - start <= 48_000 else { return nil }
+            return (readRingSliceLocked(from: start, to: pcmRing.totalWritten), lastSpeechAt)
+        }
+    }
+
+    func stillPaused(since end: CFAbsoluteTime) -> Bool {
+        lock.withLock { !isMutedForTTS && lastSpeechAt == end }
+    }
+
     func snapshotCommandAudio() -> [Int16] {
         lock.withLock {
             readRingSliceLocked(from: commandStartCursor, to: pcmRing.totalWritten)
@@ -1125,7 +1138,15 @@ public final class WakeAndSTTManager {
     private var modernEngineBox: AnyObject?
     private var usingModernAnalyzer: Bool = false
     private var usingEarlybird: Bool = false
-    private var latestEarlybirdUpdate: EarlybirdUpdate?
+    private var wakeCheck: Task<Void, Never>?
+    private var latestEarlybirdUpdate: EarlybirdUpdate? {
+        didSet {
+            if latestEarlybirdUpdate == nil || oldValue?.text != latestEarlybirdUpdate?.text {
+                wakeCheck?.cancel()
+                wakeCheck = nil
+            }
+        }
+    }
     private var activeInputFormat: AVAudioFormat?
     private var configObserver: NSObjectProtocol?
     private var routeChangeTask: Task<Void, Never>?
@@ -1138,6 +1159,7 @@ public final class WakeAndSTTManager {
     private var sessionGeneration: Int = 0
     private var isCommandActive = false {
         didSet {
+            if isCommandActive { wakeCheck?.cancel() }
             requestBox.setCommandActive(isCommandActive)
             EarlybirdLocalSTT.shared.setCommandActive(isCommandActive)
             syncEarlybirdGuessGate()
@@ -2395,11 +2417,78 @@ public final class WakeAndSTTManager {
         lastProcessedTranscriptLength = 0
     }
 
+    private var canCheckWake: Bool {
+        let state = AppState.shared
+        return isRunning && usingEarlybird && state.isWakeListeningEnabled && !state.isSessionAwake
+            && state.phase == .sleeping && !isCommandActive && !isCommittingCommand
+            && !isEnrollingSpeaker && !isTTSBargeInActive && !DarianTTSPlayer.shared.isSpeaking
+            && cloudRefineTask == nil && !JarvisOrchestrator.shared.hasRunningTask
+    }
+
+    nonisolated static func wakeCandidate(_ text: String, wakeWord: String) -> String? {
+        let tokens = tokenizeWithRanges(text).map { $0.text.lowercased() }
+        guard tokens.count == 1 || (tokens.count == 2 && wakeVocativeGreetings.contains(tokens[0])),
+              let name = tokens.last else { return nil }
+        let base = wakeWord.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if base == "benson", ["vinson", "venson", "bentsin", "benzen", "vensen", "fenson", "svenson"].contains(name) { return name }
+        guard phoneticWakeNearMisses(for: base).contains(name),
+              !wakeWordVariants(for: base).contains(name) else { return nil }
+        return name
+    }
+
+    nonisolated static func confirmsWake(_ text: String, candidate: String, wakeWord: String,
+                                        sensitivity: WakeSensitivity) -> Bool {
+        guard sensitivity != .strict else { return false }
+        var tokens = tokenizeWithRanges(text).map { $0.text.lowercased() }
+        if let first = tokens.first, wakeVocativeGreetings.contains(first) { tokens.removeFirst() }
+        let base = wakeWord.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if tokens == [base] || (base == "benson" && tokens == ["ben", "son"]) { return true }
+        guard tokens.count == 1 else { return false }
+        if wakeWordVariants(for: base).contains(tokens[0]) { return true }
+        if base == "benson", ["fenson", "svenson"].contains(tokens[0]),
+           ["vincent", "venson", "vinson", "penson", "bentsin"].contains(candidate) { return true }
+        return sensitivity == .high && base == "benson" && tokens[0] == candidate
+            && ["vincent", "vinson", "venson", "vensen", "penson", "bentsin", "fenson", "svenson"].contains(candidate)
+    }
+
+    private func scheduleWakeCheck(_ text: String) {
+        let state = AppState.shared
+        guard wakeCheck == nil, canCheckWake, state.wakeSensitivity != .strict,
+              let candidate = Self.wakeCandidate(text, wakeWord: state.wakeWord),
+              ParakeetLocalSTT.isModelDownloaded() else { return }
+        let generation = sessionGeneration
+        let word = state.wakeWord
+        let sensitivity = state.wakeSensitivity
+        wakeCheck = Task { @MainActor [weak self] in
+            for _ in 0..<6 {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, let self, self.sessionGeneration == generation,
+                      self.canCheckWake, state.wakeWord == word, state.wakeSensitivity == sensitivity else { return }
+                guard let audio = self.requestBox.pausedWakeAudio() else { continue }
+                let result = await ParakeetLocalSTT.shared.transcribeOutcome(
+                    pcm16k: audio.samples, wakeWord: word, capturedViaWakeWord: false, preserveWakeWord: true)
+                guard !Task.isCancelled, self.sessionGeneration == generation, self.canCheckWake,
+                      self.requestBox.stillPaused(since: audio.speechEnd),
+                      state.wakeWord == word, state.wakeSensitivity == sensitivity,
+                      case let .text(refined, _) = result,
+                      Self.confirmsWake(refined, candidate: candidate, wakeWord: word, sensitivity: sensitivity) else {
+                    if self.canCheckWake && !state.isSessionAwake { ParakeetLocalSTT.shared.unloadFromMemory() }
+                    return
+                }
+                state.isSessionAwake = true
+                self.resetOpenSessionIdleTimer()
+                self.activateCommandCapture(initialCommand: "", asSteering: false, viaWakeWord: true, baseline: text)
+                return
+            }
+        }
+    }
+
     private func handleEarlybirdUpdate(_ update: EarlybirdUpdate) {
         guard !isCommittingCommand else { return }
         latestEarlybirdUpdate = update
         if !update.text.isEmpty {
             handleTranscript(update.text, isFinal: false)
+            scheduleWakeCheck(update.text)
         }
 
         // Next-word `guess` pre-open boost: if Earlybird already predicts a continuation word (e.g. "open YouTube" + ["and"]),
@@ -2759,7 +2848,8 @@ public final class WakeAndSTTManager {
         }
 
         // 4. Wake-word detection ("Jarvis" enters Active Open Session so you don't have to keep repeating it!)
-        if let afterWake = Self.extractAfterWakeWord(in: fullText, wakeWord: appState.wakeWord) {
+        if let afterWake = Self.extractAfterWakeWord(in: fullText, wakeWord: appState.wakeWord,
+                                                     exactOnly: !appState.isSessionAwake && appState.wakeSensitivity == .strict) {
             if Self.looksLikeThirdPersonOrHypothetical(fullText) {
                 if !appState.isSessionAwake {
                     // Stay dormant — ignore third-person/hypothetical talk mentioning the wake word!
@@ -5051,9 +5141,12 @@ public final class WakeAndSTTManager {
     public nonisolated static func extractAfterWakeWord(
         in transcript: String,
         wakeWord: String,
-        requireDirectAddress: Bool = false
+        requireDirectAddress: Bool = false,
+        exactOnly: Bool = false
     ) -> String? {
-        let ordered = findWakeMatchRanges(in: transcript, wakeWord: wakeWord)
+        let ordered = findWakeMatchRanges(in: transcript, wakeWord: wakeWord).filter {
+            !exactOnly || transcript[$0].lowercased() == wakeWord.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         guard !ordered.isEmpty else { return nil }
 
         // Skip matches preceded directly (no punctuation) by a determiner, copula, preposition, or quote verb

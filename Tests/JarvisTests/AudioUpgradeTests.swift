@@ -68,6 +68,35 @@ final class AudioUpgradeTests: XCTestCase {
 
     // MARK: - 2. Wake-Word Recall (b/p Sound Class & Gated Near-Misses)
 
+    func testIsolatedWakeCandidates() {
+        for name in ["Vincent.", "Vinson", "Hey Venson", "Penson", "Bentsin"] {
+            XCTAssertNotNil(WakeAndSTTManager.wakeCandidate(name, wakeWord: "Benson"))
+        }
+        for phrase in ["", "Benson", "pension", "Vincent went home", "call Vincent", "my pension plan"] {
+            XCTAssertNil(WakeAndSTTManager.wakeCandidate(phrase, wakeWord: "benson"))
+        }
+        XCTAssertNil(WakeAndSTTManager.wakeCandidate("Vincent", wakeWord: "jarvis"))
+    }
+
+    func testWakeSensitivity() {
+        XCTAssertEqual(WakeAndSTTManager.extractAfterWakeWord(in: "Hey Benson, open Mail", wakeWord: "benson", exactOnly: true), "open Mail")
+        XCTAssertNil(WakeAndSTTManager.extractAfterWakeWord(in: "Hey Vincent", wakeWord: "benson", exactOnly: true))
+        func confirms(_ text: String, _ sensitivity: WakeSensitivity) -> Bool {
+            WakeAndSTTManager.confirmsWake(text, candidate: "vincent", wakeWord: "benson", sensitivity: sensitivity)
+        }
+        XCTAssertFalse(confirms("Benson", .strict))
+        XCTAssertTrue(confirms("Benson.", .balanced))
+        XCTAssertTrue(confirms("Fenson.", .balanced))
+        XCTAssertTrue(confirms("Svenson", .balanced))
+        XCTAssertFalse(WakeAndSTTManager.confirmsWake("Svenson", candidate: "svenson", wakeWord: "benson", sensitivity: .balanced))
+        XCTAssertTrue(confirms("Hey Ben Son!", .balanced))
+        XCTAssertFalse(confirms("Vincent", .balanced))
+        XCTAssertTrue(confirms("Vincent", .high))
+        for text in ["", "Hanson", "Penson", "call Benson", "Vincent went home", "Benson said hi"] {
+            XCTAssertFalse(confirms(text, .high))
+        }
+    }
+
     func testBilabialSoundClassAndGatedWakeNearMisses() {
         // b/p initial sound class groups voiced/unvoiced bilabial stops for fuzzy matching
         XCTAssertTrue(WakeAndSTTManager.matchesWakeToken("pensen", wakeWord: "benson"))

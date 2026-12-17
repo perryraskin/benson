@@ -22,6 +22,10 @@ public enum LLMProviderChoice: String, CaseIterable, Identifiable, Codable, Send
     }
 }
 
+public enum WakeSensitivity: String, CaseIterable, Sendable {
+    case strict, balanced, high
+}
+
 public enum JarvisPhase: String, Sendable, Equatable {
     case sleeping
     case listening
@@ -517,6 +521,10 @@ public final class AppState: ObservableObject {
     @Published public var reasoningEffort: ReasoningEffortLevel {
         didSet { UserDefaults.standard.set(reasoningEffort.rawValue, forKey: "jarvis.reasoningEffort") }
     }
+    @Published public var wakeSensitivity = WakeSensitivity(rawValue: UserDefaults.standard.string(forKey: "jarvis.wakeSensitivity") ?? "") ?? .balanced {
+        didSet { UserDefaults.standard.set(wakeSensitivity.rawValue, forKey: "jarvis.wakeSensitivity") }
+    }
+
     @Published public var wakeWord: String {
         didSet { UserDefaults.standard.set(wakeWord, forKey: "jarvis.wakeWord") }
     }
