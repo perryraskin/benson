@@ -21,6 +21,12 @@ This fork of [kenveroworks/benson](https://github.com/kenveroworks/benson) adds 
 
 [Download Benson 0.5.2 for Apple Silicon](https://github.com/perryraskin/benson/releases/tag/benson-0.5.2). It preserves commands that end with the wake word and confirms New Session with a local chime and on-screen message.
 
+## Window controls (source builds)
+
+Say “Minimize everything” or “Minimize this window.” Benson uses macOS Accessibility and verifies each change without running AppleScript. Hidden apps, protected apps, full-screen windows, and previously minimized windows stay untouched.
+
+Use the Undo button for 8 seconds or say “Undo it” within 2 minutes. “Put it all back” restores the last recorded batch while it remains the latest reversible task in this session. Benson reports how many windows it restored. Window order may change.
+
 ## Settings and voice feedback (source builds)
 
 Spoken replies leave 12 points below the status panel so the orb and Stop button stay clear of the text through fade-out.

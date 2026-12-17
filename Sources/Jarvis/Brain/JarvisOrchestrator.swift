@@ -3348,6 +3348,36 @@ public final class JarvisOrchestrator {
         let privacyOn = state.enablePrivacyShield
         let excludedApps = privacyOn ? state.excludedAppNameSet() : Set<String>()
 
+        if !untrustedOrigin, let windowCommand = WindowCommand.parse(low) {
+            let journal = ActionJournal.shared
+            switch windowCommand {
+            case .focused, .all:
+                guard AXIsProcessTrusted() else { return ("Enable Accessibility for Benson to minimize windows.", nil) }
+                let all = windowCommand == .all
+                let pids = WindowMinimizer.eligiblePIDs(all: all, state: state)
+                guard let batch = await WindowMinimizer.shared.minimize(pids: pids, all: all) else {
+                    return ("No eligible windows could be minimized.", nil)
+                }
+                journal.beginTask(command: raw, priorFrontmostBundleID: nil, priorFrontmostName: nil)
+                journal.record(.minimizedWindows(id: batch.id, count: batch.count))
+                if let summary = journal.finishTask() {
+                    state.showUndoChip(summary: summary, durationSeconds: 8)
+                    return ("Minimized \(summary).", nil)
+                }
+                return ("", nil)
+            case .restore, .undo:
+                if journal.lastTaskMinimizedWindows,
+                   windowCommand == .restore || (journal.lastCompletedTask?.finishedAt.timeIntervalSinceNow ?? -121) > -120 {
+                    state.hideUndoChip()
+                    let reply = await journal.rewindLastTask(allowAppleScript: false, cdpPort: nil)
+                    return (reply, nil)
+                }
+                if windowCommand == .restore || low.contains("undo it") {
+                    return ("No recently minimized windows to restore.", nil)
+                }
+            }
+        }
+
         // C11b: Tier-0 Multi-Step Rewind ("undo all of that", "rewind that", "undo what you just did")
         let rewindPhrases: Set<String> = [
             "undo all of that", "rewind that", "undo what you just did",
@@ -3521,9 +3551,6 @@ public final class JarvisOrchestrator {
             return ("", nil)
         case "switch app", "previous app", "switch window":
             await runTier0KeyAction { InputInjector.shared.pressHotkey(["cmd", "tab"]) }
-            return ("", nil)
-        case "minimize", "minimize window", "minimize this window", "minimize app":
-            await runTier0KeyAction { InputInjector.shared.pressHotkey(["cmd", "m"]) }
             return ("", nil)
         case "hide app", "hide window", "hide this app", "hide this window":
             await runTier0KeyAction { InputInjector.shared.pressHotkey(["cmd", "h"]) }

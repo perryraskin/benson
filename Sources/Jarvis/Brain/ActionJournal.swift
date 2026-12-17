@@ -12,6 +12,7 @@ public final class ActionJournal {
 
     public enum ReversibleEntry: Sendable, Equatable {
         case switchedFromApp(bundleID: String, appName: String)
+        case minimizedWindows(id: UUID, count: Int)
         case openedURL(url: String)
         case typedText(charCount: Int, bundleID: String? = nil)
         case replacedSelection(charCount: Int, bundleID: String? = nil)
@@ -33,6 +34,11 @@ public final class ActionJournal {
     private var currentCommand: String?
     private var currentEntries: [ReversibleEntry] = []
     public private(set) var lastCompletedTask: TaskSnapshot?
+
+    var lastTaskMinimizedWindows: Bool {
+        if case .minimizedWindows = lastCompletedTask?.entries.last { return true }
+        return false
+    }
 
     private init() {}
 
@@ -92,6 +98,9 @@ public final class ActionJournal {
             }
         }
         let clipChanged = entries.contains { if case .modifiedClipboard = $0 { return true }; return false }
+        for case .minimizedWindows(_, let n) in entries {
+            parts.append(n == 1 ? "1 window" : "\(n) windows")
+        }
         if urls > 0 { parts.append("\(urls) tab\(urls == 1 ? "" : "s")") }
         if typed > 0 { parts.append("typed text") }
         if clipChanged { parts.append("clipboard") }
@@ -106,6 +115,8 @@ public final class ActionJournal {
 
         for entry in entries.reversed() {
             switch entry {
+            case .minimizedWindows:
+                steps.append("restore_windows")
             case .openedURL(let url):
                 steps.append("close_tab:\(url)")
             case .typedText, .replacedSelection:
@@ -139,6 +150,11 @@ public final class ActionJournal {
 
         for entry in snap.entries.reversed() {
             switch entry {
+            case .minimizedWindows(let id, let count):
+                let eligible = WindowMinimizer.eligiblePIDs(all: true, state: AppState.shared)
+                let restored = await WindowMinimizer.shared.restore(id: id, eligible: Set(eligible))
+                if restored < count { return "Restored \(restored) of \(count) windows." }
+                return restored == 1 ? "Restored 1 window." : "Restored \(restored) windows."
             case .openedURL(let url):
                 let res = await SystemToolsEngine.shared.closeBrowserTab(
                     matchingURL: url,
