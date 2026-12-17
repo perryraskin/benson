@@ -4,6 +4,7 @@ import SwiftUI
 
 public extension Notification.Name {
     static let bensonSettingsPopoverClosed = Notification.Name("com.kenveroworks.benson.settingsPopoverClosed")
+    static let bensonOpenSettingsPopover = Notification.Name("com.kenveroworks.benson.openSettingsPopover")
 }
 
 @MainActor
@@ -68,6 +69,9 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
         WakeAndSTTManager.shared.onSmartDictationReady = { cleaned in
             JarvisOrchestrator.shared.handleSmartDictation(cleaned)
         }
+        WakeAndSTTManager.shared.onListeningVoiceLevel = { level in
+            VoiceMeterState.shared.update(level)
+        }
 
         Self.wireHardwareCallbacks()
         InputInjector.shared.updateHotkeys(
@@ -79,6 +83,28 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
         SileroVADController.shared.setEnabled(state.useSileroVAD)
         SmartTurnController.shared.setEnabled(state.useSmartTurn)
 
+        SpeakerVerifierController.shared.onStateChanged = {
+            let verifier = SpeakerVerifierController.shared
+            let appState = AppState.shared
+            appState.isSpeakerModelInstalled = verifier.isModelInstalled
+            appState.isSpeakerEnrolled = verifier.isEnrolled
+            appState.isSpeakerDownloading = verifier.isDownloading
+            appState.speakerStatusNote = verifier.statusNote
+        }
+        SpeakerVerifierController.shared.setEnabled(state.useSpeakerVerification)
+
+        SpeechEnhancerController.shared.onStateChanged = {
+            let enhancer = SpeechEnhancerController.shared
+            let appState = AppState.shared
+            appState.isEnhancerModelInstalled = enhancer.isModelInstalled
+            appState.isEnhancerDownloading = enhancer.isDownloading
+            appState.enhancerStatusNote = enhancer.statusNote
+        }
+        SpeechEnhancerController.shared.setEnabled(state.useSpeechEnhancement)
+
+        OpenAIClient.shared.useFastMode = state.useOpenAIFastMode
+        OpenAIClient.shared.useWebSocketMode = state.useOpenAIWebSocket
+
         Task {
             // Skips Speech Recognition prompt when Earlybird is on disk (.earlybird/.parakeet)
             // and starts listening once required audio permissions are granted.
@@ -89,10 +115,17 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
         }
 
         state.$phase
-            .combineLatest(state.$isWakeListeningEnabled, state.$isSessionAwake)
+            .combineLatest(state.$isWakeListeningEnabled, state.$isSessionAwake, state.$activeWatcherSummary)
             .receive(on: RunLoop.main)
-            .sink { [weak self] _, _, _ in
+            .sink { [weak self] _, _, _, _ in
                 self?.refreshMenuBarAppearance()
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: .bensonOpenSettingsPopover)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.openSettingsFromExternal()
             }
             .store(in: &cancellables)
 
@@ -141,6 +174,49 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
             }
             .store(in: &cancellables)
 
+        // Opt-in CoreML wespeaker_v2 speaker verification (macOS 15+, off by default)
+        state.$useSpeakerVerification
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { enabled in
+                SpeakerVerifierController.shared.setEnabled(enabled)
+            }
+            .store(in: &cancellables)
+
+        // Opt-in CoreML LocalVQE acoustic echo cancellation (macOS 14.2+, off by default)
+        state.$useSpeechEnhancement
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { enabled in
+                SpeechEnhancerController.shared.setEnabled(enabled)
+            }
+            .store(in: &cancellables)
+
+        // Opt-in OpenAI Responses API Fast Mode (service_tier: fast)
+        state.$useOpenAIFastMode
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { enabled in
+                OpenAIClient.shared.useFastMode = enabled
+            }
+            .store(in: &cancellables)
+
+        // Opt-in OpenAI Responses API persistent WebSocket mode (off by default; auto-falls back to REST)
+        state.$useOpenAIWebSocket
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { enabled in
+                OpenAIClient.shared.useWebSocketMode = enabled
+                if !enabled {
+                    OpenAIClient.shared.resetWebSocketSession()
+                }
+            }
+            .store(in: &cancellables)
+
         // C8 + C17b: Live configurable hotkeys & Push-to-Talk trigger
         state.$notchBarHotkey
             .combineLatest(state.$abortHotkey, state.$pushToTalkTrigger)
@@ -156,6 +232,11 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
             .receive(on: RunLoop.main)
             .sink { phase in
                 ScreenVisionEngine.shared.setActingHighFPS(phase == .acting)
+                let isListening = (phase == .listening)
+                WakeAndSTTManager.shared.setListeningMeterActive(isListening)
+                if !isListening {
+                    VoiceMeterState.shared.update(0)
+                }
             }
             .store(in: &cancellables)
 
@@ -298,15 +379,29 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
             self?.settingsWindow?.close()
             NSApp.deactivate()
         }
+        PopoverMetricsState.shared.onRequestOpenSettingsPopover = { [weak self] in
+            self?.openSettingsFromExternal()
+        }
         refreshMenuBarAppearance()
     }
 
+    public func openSettingsFromExternal() {
+        showSettings(initialPage: "Model & Keys")
+    }
+
     @objc func openSettings() {
+        showSettings()
+    }
+
+    private func showSettings(initialPage: String? = nil) {
         let window: NSWindow
         if let settingsWindow {
             window = settingsWindow
+            if let initialPage {
+                window.contentViewController = NSHostingController(rootView: SettingsView(initialPage: initialPage))
+            }
         } else {
-            window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
+            window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(initialPage: initialPage ?? "Voice")))
             window.title = "Benson Settings"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.contentMinSize = NSSize(width: 670, height: 470)
@@ -341,7 +436,9 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
         let symbolName: String
         switch state.phase {
         case .sleeping:
-            if !state.isWakeListeningEnabled {
+            if state.activeWatcherSummary != nil {
+                symbolName = "eye.circle.fill"
+            } else if !state.isWakeListeningEnabled {
                 symbolName = "waveform.slash"
             } else {
                 symbolName = state.isSessionAwake ? "waveform.circle.fill" : "waveform.circle"
@@ -358,6 +455,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
             button.imagePosition = .imageLeading
         }
         button.title = " Benson"
+        button.toolTip = state.activeWatcherSummary
     }
 
     @objc private func menuNotchBar() {
@@ -384,8 +482,13 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
         GuideModeController.shared.stop(completed: false)
         SileroVADController.shared.unload()
         SmartTurnController.shared.setEnabled(false)
+        SpeakerVerifierController.shared.setEnabled(false)
+        SpeechEnhancerController.shared.setEnabled(false)
+        OpenAIClient.shared.resetWebSocketSession()
         EarlybirdLocalSTT.shared.unloadFromMemory()
         ParakeetLocalSTT.shared.unloadFromMemory()
+        WakeAndSTTManager.shared.setListeningMeterActive(false)
+        VoiceMeterState.shared.update(0)
         WakeAndSTTManager.shared.stopListening()
         ScreenVisionEngine.shared.purgeSystemAudioBuffer()
         ScreenVisionEngine.shared.stopLiveBuffer()
