@@ -389,7 +389,13 @@ public struct SettingsView: SettingsContainer {
                             keyStatusNote = ""
                             dismissFocus()
                         }
-                    LabeledContent("Model", value: appState.providerChoice == .openAI ? "GPT-6 Luna" : "Claude Haiku 5.5")
+                    HStack {
+                        Text("Model")
+                        Spacer()
+                        Text(appState.providerChoice == .openAI ? "GPT-6 Luna" : "Claude Haiku 5.5")
+                            .fontWeight(.medium)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
 
@@ -456,13 +462,10 @@ public struct SettingsView: SettingsContainer {
 
             settingsPanel {
                 Text("Reasoning effort").font(.headline)
-                Picker("Reasoning effort", selection: $appState.reasoningEffort) {
-                    ForEach(ReasoningEffortLevel.allCases) { level in
-                        Text(level.rawValue.capitalized).tag(level)
-                    }
+                SettingsTabs(title: "Reasoning effort", selection: $appState.reasoningEffort,
+                             options: ReasoningEffortLevel.allCases, showsLevels: true) {
+                    $0.rawValue.capitalized
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
                 HStack {
                     Text("Faster replies")
                     Spacer()
@@ -1437,8 +1440,7 @@ public struct SettingsView: SettingsContainer {
         options: [Option],
         label: @escaping (Option) -> String
     ) -> some View {
-        SegmentedPills(options: options, selection: selection, fillsWidth: true, title: label)
-            .accessibilityLabel(title)
+        SettingsTabs(title: title, selection: selection, options: options, label: label)
     }
 
     private func voiceEngineName(_ mode: STTProviderMode) -> String {
@@ -1457,18 +1459,12 @@ public struct SettingsView: SettingsContainer {
         options: [Option],
         label: @escaping (Option) -> String
     ) -> some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Text(title)
+                .fixedSize()
                 .accessibilityHidden(true)
             Spacer(minLength: 0)
-            Picker(title, selection: selection) {
-                ForEach(options, id: \.self) { option in
-                    Text(label(option)).tag(option)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .fixedSize(horizontal: false, vertical: true)
+            SettingsDropdown(title: title, selection: selection, options: options, label: label)
         }
     }
 
@@ -1924,5 +1920,120 @@ private struct KeyControl<Entry: View>: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             access = KeychainStore.availability(account)
         }
+    }
+}
+
+private struct SettingsDropdown<Option: Hashable>: View {
+    let title: String
+    @Binding var selection: Option
+    let options: [Option]
+    let label: (Option) -> String
+    @State private var hovering = false
+
+    var body: some View {
+        Menu {
+            ForEach(options, id: \.self) { option in
+                Button {
+                    selection = option
+                } label: {
+                    if option == selection {
+                        Label(label(option), systemImage: "checkmark")
+                    } else {
+                        Text(label(option))
+                    }
+                }
+                .accessibilityAddTraits(option == selection ? .isSelected : [])
+            }
+        } label: {
+            HStack(spacing: 16) {
+                Text(label(selection))
+                    .font(.body.weight(.medium))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minWidth: 78, alignment: .leading)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 34)
+            .background(Color.primary.opacity(hovering ? 0.10 : 0.055),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(title)
+        .accessibilityValue(label(selection))
+    }
+}
+
+private struct SettingsTabs<Option: Hashable>: View {
+    let title: String
+    @Binding var selection: Option
+    let options: [Option]
+    var showsLevels = false
+    let label: (Option) -> String
+    @Namespace private var indicator
+    @State private var hovered: Option?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(options.enumerated()), id: \.element) { index, option in
+                tab(option, index: index)
+            }
+        }
+        .padding(4)
+        .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .animation(reduceMotion ? nil : .smooth(duration: 0.19), value: selection)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
+    private func tab(_ option: Option, index: Int) -> some View {
+        let selected = selection == option
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let ink = scheme == .dark ? Color.white : Color(white: 0.10)
+        return Button {
+            selection = option
+        } label: {
+            VStack(spacing: 5) {
+                if showsLevels {
+                    HStack(alignment: .bottom, spacing: 2) {
+                        ForEach(options.indices, id: \.self) { bar in
+                            Capsule()
+                                .frame(width: 3, height: CGFloat(5 + 3 * bar))
+                                .opacity(bar <= index ? 1 : 0.2)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                }
+                Text(label(option))
+                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .foregroundStyle(selected ? (scheme == .dark ? Color.black : .white) : ink.opacity(0.8))
+            .frame(maxWidth: .infinity, minHeight: showsLevels ? 54 : 30)
+            .background {
+                if selected {
+                    shape.fill(ink).matchedGeometryEffect(id: "selection", in: indicator)
+                } else if hovered == option {
+                    shape.fill(Color.primary.opacity(0.06))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hovered = option }
+            else if hovered == option { hovered = nil }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

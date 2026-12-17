@@ -23,7 +23,7 @@ This fork of [kenveroworks/benson](https://github.com/kenveroworks/benson) adds 
 
 ## Settings and voice feedback (source builds)
 
-- **Model & Keys** shows the selected model and all five reasoning levels. A saved key that needs permission offers **Authorize access**. The key’s options menu asks for confirmation before removal.
+- **Model & Keys** shows the selected model under a compact provider menu. Select one of five reasoning tabs from Lowest to Max. The filled bars indicate effort. Voice and Advanced use the same menus, with tabs for push-to-talk mode and audio buffer duration. A saved key that needs permission offers **Authorize access**. The key’s options menu asks for confirmation before removal.
 - **Voice** shows a live microphone waveform and the latest transcript. “Wake word detected” appears for 2.5 seconds when a wake match starts command capture. Use **Play preview** and **Stop preview** to check your voice and speed. Fish Audio previews use the configured API.
 - The menu shows Benson’s status above Command Bar, New Session, Stop Current Action, Open All Settings, and Quit. The status pill distinguishes speech preparation from playback. Recording and confirmation controls stay available.
 
