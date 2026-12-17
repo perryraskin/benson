@@ -4,6 +4,23 @@ import XCTest
 @testable import JarvisCore
 
 final class UXUpgradeTests: XCTestCase {
+    func testWakeQuestionIsAddressedEvenWhenWakeWordWasStripped() {
+        let question = "What is going on?"
+        let direct = JarvisOrchestrator.commandHeader(question, directRequest: true)
+        XCTAssertTrue(direct.hasPrefix("USER COMMAND: " + question))
+        XCTAssertTrue(direct.contains("DIRECT REQUEST"))
+        XCTAssertTrue(direct.contains("ignore=false"))
+        XCTAssertNotNil(JarvisOrchestrator.ignoredRequestReply(fromOpenSession: false, untrustedOrigin: false))
+    }
+
+    func testPassiveConversationAndWatchersStaySilentOnIgnore() {
+        let passive = JarvisOrchestrator.commandHeader("What is going on?", directRequest: false)
+        XCTAssertEqual(passive, "USER COMMAND: What is going on?")
+        XCTAssertNil(JarvisOrchestrator.ignoredRequestReply(fromOpenSession: true, untrustedOrigin: false))
+        XCTAssertNil(JarvisOrchestrator.ignoredRequestReply(fromOpenSession: false, untrustedOrigin: true))
+        XCTAssertNil(JarvisOrchestrator.ignoredRequestReply(fromOpenSession: true, untrustedOrigin: true))
+    }
+
     func testVoiceStatusPrioritizesControlsAndNeverShowsTranscript() {
         func title(_ phase: JarvisPhase, _ speech: AppState.SpeechState, recording: Bool = false,
                    guide: Bool = false) -> String {

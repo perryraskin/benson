@@ -763,7 +763,7 @@ public final class JarvisOrchestrator {
         guard let route = resolveProviderRoute() else { return }
 
         let norm = WakeAndSTTManager.normalizeForTimerComparison(trimmed)
-        if speculativeDraft?.normalizedCmd == norm { return }
+        if speculativeDraft?.normalizedCmd == norm, speculativeDraft?.fromOpenSession == fromOpenSession { return }
         cancelSpeculativeDraft()
 
         let enableCDP = state.enableBrowserCDP
@@ -932,6 +932,7 @@ public final class JarvisOrchestrator {
             let memorySnippet = JarvisMemoryStore.shared.loadPromptSnippet()
             let turnText = Self.composeTurnText(
                 command: trimmed,
+                directRequest: !fromOpenSession,
                 preOpenedNote: nil,
                 turn: 1,
                 defaultBrowser: defaultBrowser,
@@ -1244,7 +1245,8 @@ public final class JarvisOrchestrator {
         // Keep matching speculative draft alive if the user finalized the exact same words!
         let norm = WakeAndSTTManager.normalizeForTimerComparison(trimmed)
         let matchingDraft: ActiveSpeculativeDraft?
-        if !untrustedOrigin, let draft = speculativeDraft, draft.normalizedCmd == norm {
+        if !untrustedOrigin, let draft = speculativeDraft, draft.normalizedCmd == norm,
+           draft.fromOpenSession == fromOpenSession {
             matchingDraft = draft
             speculativeDraft = nil
         } else {
@@ -1909,6 +1911,7 @@ public final class JarvisOrchestrator {
                 let modelID = route.modelID(for: tier)
                 let turnText = Self.composeTurnText(
                     command: nil,
+                    directRequest: !fromOpenSession && !untrustedOrigin,
                     preOpenedNote: nil,
                     turn: turn,
                     defaultBrowser: defaultBrowser,
@@ -2388,6 +2391,7 @@ public final class JarvisOrchestrator {
 
                 let turnText = Self.composeTurnText(
                     command: turn == 1 ? command : nil,
+                    directRequest: !fromOpenSession && !untrustedOrigin,
                     preOpenedNote: turn == 1 ? preOpenedNote : nil,
                     turn: turn,
                     defaultBrowser: defaultBrowser,
@@ -2657,7 +2661,6 @@ public final class JarvisOrchestrator {
 
             let plan = llmResult.plan
 
-            // 1. User was talking to someone else or speaking hypothetically ABOUT Jarvis -> ignore cleanly & drop from memory!
             if plan.ignore {
                 if didStreamSay { state.dismissReply() }
                 if sessionMessages.count > prevSessionCount {
@@ -2669,7 +2672,12 @@ public final class JarvisOrchestrator {
                 }
                 state.phase = .sleeping
                 WakeAndSTTManager.shared.resetTranscriptBufferForIdle()
-                state.appendLog("Ignored side conversation: \"\(command.prefix(60))\"")
+                if let reply = Self.ignoredRequestReply(fromOpenSession: fromOpenSession, untrustedOrigin: untrustedOrigin) {
+                    state.appendLog("Direct request classified as side conversation. Asked for clarification.")
+                    state.showReply(reply)
+                } else {
+                    state.appendLog("Ignored side conversation: \"\(command.prefix(60))\"")
+                }
                 return
             }
 
@@ -6636,8 +6644,20 @@ public final class JarvisOrchestrator {
         return hosts
     }
 
+    nonisolated static func commandHeader(_ command: String, directRequest: Bool) -> String {
+        let header = "USER COMMAND: \(command)"
+        guard directRequest else { return header }
+        return header + "\nDIRECT REQUEST: The user explicitly addressed Benson. Set ignore=false. Answer questions or ask for clarification if ambiguous."
+    }
+
+    nonisolated static func ignoredRequestReply(fromOpenSession: Bool, untrustedOrigin: Bool) -> String? {
+        guard !fromOpenSession && !untrustedOrigin else { return nil }
+        return "I heard you. Could you clarify what you mean?"
+    }
+
     private nonisolated static func composeTurnText(
         command: String?,
+        directRequest: Bool,
         preOpenedNote: String?,
         turn: Int,
         defaultBrowser: String,
@@ -6659,7 +6679,7 @@ public final class JarvisOrchestrator {
     ) -> String {
         var parts: [String] = []
         if let command {
-            parts.append("USER COMMAND: \(command)")
+            parts.append(commandHeader(command, directRequest: directRequest))
         } else {
             parts.append("OBSERVATION AFTER TURN \(turn - 1):")
         }
