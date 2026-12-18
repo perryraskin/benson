@@ -21,6 +21,10 @@ This fork of [kenveroworks/benson](https://github.com/kenveroworks/benson) adds 
 
 [Download Benson 0.5.2 for Apple Silicon](https://github.com/perryraskin/benson/releases/tag/benson-0.5.2). It preserves commands that end with the wake word and confirms New Session with a local chime and on-screen message.
 
+## Window restore (local build 0.5.16)
+
+After “Minimize T3,” say “Put it back” or “Bring it back.” Benson uses the last minimize action for up to two minutes. It restores the recorded windows through macOS Accessibility without asking to run AppleScript. “Bring T3 back” targets T3 directly.
+
 ## Voice and window controls (local build 0.5.15)
 
 - Benson loads the selected Parakeet model when wake listening starts. It keeps the model in memory across idle sessions, using more RAM to avoid repeated cold starts.

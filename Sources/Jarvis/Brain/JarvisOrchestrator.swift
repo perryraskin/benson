@@ -3561,14 +3561,14 @@ public final class JarvisOrchestrator {
                     return ("Minimized \(summary).", nil)
                 }
                 return ("", nil)
-            case .restore, .undo:
+            case .restore, .restoreRecent, .undo:
                 if journal.lastTaskMinimizedWindows,
                    windowCommand == .restore || (journal.lastCompletedTask?.finishedAt.timeIntervalSinceNow ?? -121) > -120 {
                     state.hideUndoChip()
                     let reply = await journal.rewindLastTask(allowAppleScript: false, cdpPort: nil)
                     return (reply, nil)
                 }
-                if windowCommand == .restore || low.contains("undo it") {
+                if windowCommand == .restore || windowCommand == .restoreRecent || low.contains("undo it") {
                     return ("No recently minimized windows to restore.", nil)
                 }
             }
@@ -6851,6 +6851,7 @@ public final class JarvisOrchestrator {
         let trimChars = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?,;:"))
         let cleaned = stripLeadingFillersAndPoliteLead(raw).trimmingCharacters(in: trimChars)
         let low = cleaned.lowercased()
+        if WindowCommand.parse(low) != nil || NamedWindowRequest.parse(low) != nil { return true }
         if WakeAndSTTManager.isDirectSleepCommand(low) { return true }
         if ScreenRecorderEngine.parseCommand(cleaned) != nil { return true }
         if LocalWatcherManager.isCancelWatchersCommand(cleaned) || LocalWatcherManager.parseWatchCommand(cleaned) != nil { return true }

@@ -1,11 +1,11 @@
 import AppKit
 
 enum WindowCommand: Equatable {
-    case focused, all, restore, undo
+    case focused, all, restore, restoreRecent, undo
 
     static func parse(_ text: String) -> Self? {
         var words = text.lowercased().split { $0.isWhitespace || ".,!?".contains($0) }.map(String.init)
-        for prefix in [["and"], ["i", "need", "you", "to"], ["can", "you"], ["could", "you"], ["please"]] {
+        for prefix in [["and"], ["now"], ["please"], ["i", "want", "you", "to"], ["i", "need", "you", "to"], ["can", "you"], ["could", "you"], ["please"]] {
             if words.starts(with: prefix) { words.removeFirst(prefix.count) }
         }
         if words.last == "please" { words.removeLast() }
@@ -16,6 +16,10 @@ enum WindowCommand: Equatable {
         case "minimize everything", "minimize all", "minimize all windows", "minimize all the windows",
              "minimize all my windows", "minimize all apps", "minimize them all", "minimize all of them":
             return .all
+        case "put it back", "put that back", "put the window back", "put it back up",
+             "bring it back", "bring that back", "bring it back up", "bring the window back",
+             "restore it", "restore that window", "unminimize it", "un minimize it", "undo the minimize":
+            return .restoreRecent
         case "put it all back", "put everything back", "put them back", "put them all back",
              "restore windows", "restore all windows", "restore minimized windows", "undo minimize",
              "unminimize", "unminimize everything", "unminimize all windows":
@@ -41,6 +45,10 @@ struct NamedWindowRequest: Equatable {
             text.removeFirst(prefix.count)
         }
         if text.hasSuffix(" please") { text.removeLast(7) }
+        if WindowCommand.parse(text) == .restoreRecent { return nil }
+        if (text.hasPrefix("bring ") || text.hasPrefix("put ")) && text.hasSuffix(" back") {
+            text = "restore " + text.drop(while: { $0 != " " }).dropFirst().dropLast(5)
+        }
         for verb in ["minimize", "unminimize", "restore", "unminimized", "easy to minimize", "un minimize"] where text.hasPrefix(verb + " ") {
             let name = String(text.dropFirst(verb.count + 1))
             guard !name.isEmpty, WindowCommand.parse(text) == nil,

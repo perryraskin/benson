@@ -18,6 +18,26 @@ final class WindowCommandTests: XCTestCase {
         }
     }
 
+    func testPutItBackAfterMinimizingT3() throws {
+        let first = try XCTUnwrap(NamedWindowRequest.parse("I need you to minimize T3."))
+        XCTAssertTrue(first.matches("T3 Code (Beta)"))
+        XCTAssertFalse(first.restore)
+        for text in ["Put it back.", "Bring it back up!", "Please put it back", "Can you put that back?",
+                     "Now bring it back", "Un minimize it", "Restore that window"] {
+            XCTAssertEqual(WindowCommand.parse(text), .restoreRecent)
+            XCTAssertNil(NamedWindowRequest.parse(text))
+        }
+        for text in ["Put T3 back", "Bring T3 back"] {
+            let named = try XCTUnwrap(NamedWindowRequest.parse(text))
+            XCTAssertTrue(named.restore)
+            XCTAssertTrue(named.matches("T3 Code (Beta)"))
+        }
+        for text in ["Don't put it back", "Put it back and close it", "Put it back in the folder"] {
+            XCTAssertNil(WindowCommand.parse(text))
+            XCTAssertNil(NamedWindowRequest.parse(text))
+        }
+    }
+
     func testNamedApplications() throws {
         let direct = try XCTUnwrap(NamedWindowRequest.parse("Can you please minimize T3?"))
         XCTAssertTrue(direct.matches("T3 Code (Beta)"))
