@@ -1676,7 +1676,7 @@ public final class WakeAndSTTManager {
                 self.requestBox.setEarlybirdFeed(EarlybirdLocalSTT.shared.makeAudioFeedHandler())
                 self.syncDormantWakeBias()
                 let hybridNote = ParakeetLocalSTT.isModelDownloaded()
-                    ? " + Parakeet Ultra parallel refine (<96% conf)"
+                    ? " + \(ParakeetLocalSTT.activeChoice.shortName) parallel refine"
                     : ""
                 AppState.shared.appendLog("Speech engine: Earlybird-29M native Swift (−90ms stream\(hybridNote))")
             } else {
@@ -2613,7 +2613,6 @@ public final class WakeAndSTTManager {
                       state.wakeWord == word, state.wakeSensitivity == sensitivity,
                       case let .text(refined, _) = result,
                       Self.confirmsWake(refined, candidate: candidate, wakeWord: word, sensitivity: sensitivity) else {
-                    if self.canCheckWake && !state.isSessionAwake { ParakeetLocalSTT.shared.unloadFromMemory() }
                     return
                 }
                 state.appendLog("Wake confirmed locally by Parakeet")

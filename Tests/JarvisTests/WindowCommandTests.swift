@@ -18,6 +18,36 @@ final class WindowCommandTests: XCTestCase {
         }
     }
 
+    func testNamedApplications() throws {
+        let direct = try XCTUnwrap(NamedWindowRequest.parse("Can you please minimize T3?"))
+        XCTAssertTrue(direct.matches("T3 Code (Beta)"))
+        XCTAssertFalse(direct.matches("T3 Helper"))
+        XCTAssertFalse(direct.needsConfirmation)
+        XCTAssertFalse(direct.restore)
+        XCTAssertTrue(try XCTUnwrap(NamedWindowRequest.parse("Unminimize T three.")).restore)
+        XCTAssertTrue(try XCTUnwrap(NamedWindowRequest.parse("Restore Google Chrome")).matches("Google Chrome"))
+        for text in ["Don't minimize T3", "minimize T3 and close it", "minimize all windows", "minimize it"] {
+            XCTAssertNil(NamedWindowRequest.parse(text))
+        }
+    }
+
+    func testTranscriptionCorrections() throws {
+        for (phrase, restore) in [("Easy to minimize T3.", false), ("unminimized T3.", true)] {
+            let request = try XCTUnwrap(NamedWindowRequest.parse(phrase))
+            XCTAssertTrue(request.needsConfirmation)
+            XCTAssertEqual(request.restore, restore)
+            let turn = WindowFollowUp(pid: 42, name: "T3", restore: request.restore, pending: true, created: 1)
+            XCTAssertEqual(turn.resolve("I want you to do it.", now: 11), restore)
+            XCTAssertEqual(turn.resolve("No, restore it.", now: 11), true)
+            XCTAssertNil(turn.resolve("Do it", now: 22))
+            XCTAssertNil(turn.resolve("Don't do it", now: 11))
+            XCTAssertNil(turn.resolve("yes", now: 11))
+        }
+        let completed = WindowFollowUp(pid: 42, name: "Safari", restore: false, pending: false, created: 1)
+        XCTAssertNil(completed.resolve("do it", now: 2))
+        XCTAssertEqual(completed.resolve("unminimize it", now: 2), true)
+    }
+
     func testJournalRestoresWindowsWithoutKeystrokes() {
         let entries: [ActionJournal.ReversibleEntry] = [.minimizedWindows(id: UUID(), count: 3)]
         XCTAssertEqual(ActionJournal.summarize(entries: entries), "3 windows")

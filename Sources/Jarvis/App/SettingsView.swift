@@ -578,7 +578,7 @@ public struct SettingsView: SettingsContainer {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.caption2)
                                 .foregroundStyle(.green)
-                            Text("\(appState.parakeetModelChoice.shortName) ready · auto-refines every command ($0 offline, unloads on sleep)")
+                            Text("\(appState.parakeetModelChoice.shortName) ready · offline, stays ready while listening")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                             Spacer()

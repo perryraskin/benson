@@ -247,13 +247,15 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
             }
             .store(in: &cancellables)
 
-        // Auto-load local Parakeet Ultra onto Apple Neural Engine on wake (for Parakeet & Hybrid Earlybird modes)
-        // and unload completely on 60s sleep (~45 MB idle RAM).
-        state.$isSessionAwake
-            .combineLatest(state.$sttMode)
+        state.$isWakeListeningEnabled
+            .combineLatest(state.$isSessionAwake, state.$sttMode)
+            .map { listening, awake, mode in
+                (listening || awake) && (mode == .parakeet || mode == .earlybird)
+            }
+            .removeDuplicates()
             .receive(on: RunLoop.main)
-            .sink { isAwake, mode in
-                if isAwake && (mode == .parakeet || mode == .earlybird) {
+            .sink { keepLoaded in
+                if keepLoaded {
                     ParakeetLocalSTT.shared.warmLoadIfInstalled()
                 } else {
                     ParakeetLocalSTT.shared.unloadFromMemory()

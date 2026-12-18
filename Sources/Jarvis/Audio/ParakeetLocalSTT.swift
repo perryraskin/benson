@@ -207,7 +207,6 @@ private actor ParakeetModelWorker {
 /// Optional 100% offline CoreML Apple Neural Engine transcription engine powered by FluidAudio (`Parakeet Ultra`):
 /// - Runs purely post-VAD on the 16 kHz PCM ring buffer (~80–110 ms on M-series ANE, 2.13% WER, 25 languages).
 /// - User-initiated one-click download in Settings (never downloads ~600 MB silently on launch).
-/// - Automatically warms from disk cache on wake (`isSessionAwake`) and unloads completely on 60s sleep (`~45 MB` idle RAM).
 @MainActor
 public final class ParakeetLocalSTT {
     public static let shared = ParakeetLocalSTT()
@@ -326,7 +325,7 @@ public final class ParakeetLocalSTT {
             await self.worker.unload()
             guard Self.activeChoice == choice else { return }
             let s = AppState.shared
-            if s.isSessionAwake && installed && (s.sttMode == .parakeet || s.sttMode == .earlybird) {
+            if (s.isWakeListeningEnabled || s.isSessionAwake) && installed && (s.sttMode == .parakeet || s.sttMode == .earlybird) {
                 self.warmLoadIfInstalled()
             } else {
                 s.refreshMemoryUsage()
@@ -364,11 +363,10 @@ public final class ParakeetLocalSTT {
                 }
 
                 let mgr = AsrManager(config: .default, models: models)
-                if AppState.shared.isSessionAwake && (AppState.shared.sttMode == .parakeet || AppState.shared.sttMode == .earlybird) {
+                if (AppState.shared.isWakeListeningEnabled || AppState.shared.isSessionAwake) && (AppState.shared.sttMode == .parakeet || AppState.shared.sttMode == .earlybird) {
                     await self.worker.adopt(mgr, version: version)
                     AppState.shared.isParakeetLoadedInRAM = true
                 } else {
-                    // Compiled & cached on disk; release RAM right away so idle stays ~45 MB until next wake!
                     await mgr.cleanup()
                     AppState.shared.isParakeetLoadedInRAM = false
                 }
@@ -376,7 +374,7 @@ public final class ParakeetLocalSTT {
                 AppState.shared.isParakeetInstalled = true
                 AppState.shared.isParakeetDownloading = false
                 AppState.shared.parakeetStatusNote = ""
-                AppState.shared.appendLog("\(name) ready (auto-loads on wake, auto-unloads on sleep)")
+                AppState.shared.appendLog("\(name) ready (cached locally)")
                 AppState.shared.refreshMemoryUsage()
             } catch is CancellationError {
                 return
@@ -400,6 +398,9 @@ public final class ParakeetLocalSTT {
             do {
                 let loaded = try await self.worker.warmLoadIfInstalled(version: version)
                 guard !Task.isCancelled else { return }
+                if loaded && !AppState.shared.isParakeetLoadedInRAM {
+                    AppState.shared.appendLog("\(Self.activeChoice.shortName) loaded in memory")
+                }
                 AppState.shared.isParakeetLoadedInRAM = loaded
                 AppState.shared.refreshMemoryUsage()
             } catch is CancellationError {
@@ -410,7 +411,6 @@ public final class ParakeetLocalSTT {
         }
     }
 
-    /// Release all CoreML models & ANE arrays on 60s sleep, mode switch, or app quit (~45 MB idle RAM).
     public func unloadFromMemory() {
         warmLoadTask?.cancel()
         warmLoadTask = nil
