@@ -443,6 +443,8 @@ public final class AppState: ObservableObject {
     @Published public var replyText: String? = nil
     /// Optional global macOS top-left coordinate to anchor the reply card beside a drawing or target.
     @Published public var replyAnchorPoint: CGPoint? = nil
+    /// Optional global macOS top-left rect (focused input, modal, or last target) the unanchored reply card should avoid covering.
+    @Published public var replyAvoidRect: CGRect? = nil
     /// True when the screen region behind the reply card is dark (inverts to crisp white card with black text).
     @Published public var replyUseLightSurface: Bool = false
     /// True while `replyText` is actively receiving live SSE deltas (prevents resetting the typewriter reveal).
@@ -453,6 +455,7 @@ public final class AppState: ObservableObject {
     /// RAM-only copy of the most recent reply for quick recall/copy from the menu bar (never written to disk).
     @Published public var lastReplyText: String? = nil
     @Published public var drawings: [HUDDrawing] = []
+    private var drawingsOwnerPID: pid_t? = nil
 
     /// Backwards-compatible accessors routed to isolated `CursorOverlayState` (60 Hz glides never invalidate `AppState`!).
     public var agentCursorPoint: CGPoint? {
@@ -550,6 +553,9 @@ public final class AppState: ObservableObject {
     /// Speech-to-text mode: Apple on-device (default), optional CoreML ANE Parakeet Ultra, or OpenAI gpt-4o-mini-transcribe.
     @Published public var sttMode: STTProviderMode {
         didSet { UserDefaults.standard.set(sttMode.rawValue, forKey: "jarvis.sttMode") }
+    }
+    @Published public var parakeetModelChoice: ParakeetModelChoice {
+        didSet { UserDefaults.standard.set(parakeetModelChoice.rawValue, forKey: "jarvis.parakeetModelChoice") }
     }
     @Published public var screenshotHistoryTurns: Int {
         didSet { UserDefaults.standard.set(screenshotHistoryTurns, forKey: "jarvis.screenshotHistoryTurns") }
@@ -669,6 +675,9 @@ public final class AppState: ObservableObject {
     @Published public var customModelID: String {
         didSet { UserDefaults.standard.set(customModelID, forKey: "jarvis.custom.modelID") }
     }
+    @Published public var customCoordinateSpace: ModelCoordinateSpace {
+        didSet { UserDefaults.standard.set(customCoordinateSpace.rawValue, forKey: "jarvis.custom.coordinateSpace") }
+    }
 
     // Keychain presence flags (actual secrets stay strictly in Keychain)
     @Published public var hasFishAudioKey = false
@@ -740,9 +749,21 @@ public final class AppState: ObservableObject {
         self.anthropicDeepModel = "claude-haiku-5-5"
         self.customBaseURL = defaults.string(forKey: "jarvis.custom.baseURL") ?? "https://openrouter.ai/api/v1"
         self.customModelID = defaults.string(forKey: "jarvis.custom.modelID") ?? "anthropic/claude-haiku-5-5"
+        self.customCoordinateSpace = ModelCoordinateSpace(rawValue: defaults.string(forKey: "jarvis.custom.coordinateSpace") ?? "") ?? .auto
+
+        let hasV2 = ParakeetLocalSTT.isModelDownloaded(.englishV2)
+        let hasUltra = ParakeetLocalSTT.isModelDownloaded(.multilingualUltra)
+        let resolvedParakeet = ParakeetLocalSTT.resolveDefaultChoice(
+            savedRaw: defaults.string(forKey: "jarvis.parakeetModelChoice"),
+            hasV2Cached: hasV2,
+            hasUltraCached: hasUltra,
+            preferredLanguage: Locale.preferredLanguages.first
+        )
+        ParakeetLocalSTT.setActiveChoice(resolvedParakeet)
+        self.parakeetModelChoice = resolvedParakeet
 
         refreshKeychainStatus()
-        self.isParakeetInstalled = ParakeetLocalSTT.isModelDownloaded()
+        self.isParakeetInstalled = ParakeetLocalSTT.isModelDownloaded(resolvedParakeet)
         self.isSileroVADInstalled = SileroVADController.isModelCachedOnDisk()
         self.isSmartTurnInstalled = SmartTurnController.isModelCachedOnDisk()
         self.isSpeakerModelInstalled = SpeakerVerifierController.isModelCachedOnDisk()
@@ -939,7 +960,7 @@ public final class AppState: ObservableObject {
     }
 
     /// Incrementally update the reply card while SSE tokens stream in (no TTS, no auto-hide until finalized).
-    public func updateStreamingReply(_ text: String, anchor: CGPoint? = nil) {
+    public func updateStreamingReply(_ text: String, anchor: CGPoint? = nil, avoidRect: CGRect? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         if replyText == nil || !isReplyStreaming {
@@ -949,6 +970,9 @@ public final class AppState: ObservableObject {
             } else {
                 self.replyUseLightSurface = (NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
             }
+            self.replyAvoidRect = avoidRect
+        } else if let avoidRect {
+            self.replyAvoidRect = avoidRect
         }
         replyHideTask?.cancel()
         replyHideTask = nil
@@ -998,6 +1022,7 @@ public final class AppState: ObservableObject {
             if self.pendingConfirmation == nil && !self.isReplyHoverPaused {
                 self.replyText = nil
                 self.replyAnchorPoint = nil
+                self.replyAvoidRect = nil
                 self.replyActionLabel = nil
                 self.replyAction = nil
             }
@@ -1133,6 +1158,7 @@ public final class AppState: ObservableObject {
         autoHideAfter seconds: Double? = 6.0,
         speak: Bool = true,
         anchor: CGPoint? = nil,
+        avoidRect: CGRect? = nil,
         actionLabel: String? = nil,
         action: (@MainActor () -> Void)? = nil
     ) {
@@ -1147,6 +1173,7 @@ public final class AppState: ObservableObject {
         let cleanedActionLabel = actionLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasValidAction = (cleanedActionLabel?.isEmpty == false) && action != nil
         self.replyAnchorPoint = anchor
+        self.replyAvoidRect = avoidRect
         self.replyActionLabel = hasValidAction ? cleanedActionLabel : nil
         self.replyAction = hasValidAction ? action : nil
         self.isReplyStreaming = false
@@ -1184,13 +1211,19 @@ public final class AppState: ObservableObject {
         isReplyStreaming = false
         replyText = nil
         replyAnchorPoint = nil
+        replyAvoidRect = nil
         replyActionLabel = nil
         replyAction = nil
         DarianTTSPlayer.shared.stop()
     }
 
-    public func addDrawings(_ items: [HUDDrawing], defaultFadeSeconds: Double = 8.0) {
+    public func addDrawings(_ items: [HUDDrawing], defaultFadeSeconds: Double = 8.0, ownerPID: pid_t? = nil) {
         guard !items.isEmpty else { return }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let resolvedOwner = ownerPID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if let resolvedOwner, resolvedOwner != ownPID {
+            drawingsOwnerPID = resolvedOwner
+        }
         drawings.append(contentsOf: items)
         if items.contains(where: { !$0.persist }) {
             scheduleEphemeralDrawingFade(after: defaultFadeSeconds)
@@ -1203,12 +1236,14 @@ public final class AppState: ObservableObject {
             try? await Task.sleep(nanoseconds: UInt64(max(1.0, seconds) * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
             self.drawings.removeAll { !$0.persist }
+            if self.drawings.isEmpty { self.drawingsOwnerPID = nil }
         }
     }
 
     public func clearDrawings() {
         drawingFadeTask?.cancel()
         drawingFadeTask = nil
+        drawingsOwnerPID = nil
         drawings.removeAll()
     }
 
@@ -1216,6 +1251,23 @@ public final class AppState: ObservableObject {
         drawingFadeTask?.cancel()
         drawingFadeTask = nil
         drawings.removeAll { !$0.persist }
+        if drawings.isEmpty { drawingsOwnerPID = nil }
+    }
+
+    /// Auto-clears on-screen annotations when the app they were drawn on quits or loses focus (ignoring Benson itself).
+    public func handleWorkspaceAppChanged(
+        activePID: pid_t? = nil,
+        terminatedPID: pid_t? = nil,
+        ownPID: pid_t = ProcessInfo.processInfo.processIdentifier
+    ) {
+        guard !drawings.isEmpty, let owner = drawingsOwnerPID else { return }
+        if let terminatedPID, terminatedPID == owner {
+            clearDrawings()
+            return
+        }
+        if let activePID, activePID != ownPID, activePID != owner {
+            clearDrawings()
+        }
     }
 
     public func moveAgentCursor(to point: CGPoint, clicked: Bool = false, autoHideAfter seconds: Double = 0.55) {

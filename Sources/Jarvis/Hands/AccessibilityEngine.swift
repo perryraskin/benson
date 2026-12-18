@@ -242,6 +242,13 @@ public struct AXNodeSnapshot: Sendable, Codable {
             if bounds.contains(CGPoint(x: cx, y: cy)) {
                 let sx = encoded.width / bounds.width
                 let sy = encoded.height / bounds.height
+                if encoded.width <= 1.0 && encoded.height <= 1.0 {
+                    let fx = String(format: "%.3f", Double((cx - bounds.origin.x) * sx))
+                    let fy = String(format: "%.3f", Double((cy - bounds.origin.y) * sy))
+                    let fw = String(format: "%.3f", Double(CGFloat(w) * sx))
+                    let fh = String(format: "%.3f", Double(CGFloat(h) * sy))
+                    return "[\(id)] \(role) \"\(safeTitle.prefix(60))\"\(valPart)\(statePart) @(\(fx),\(fy)) \(fw)x\(fh)"
+                }
                 let px = Int(((cx - bounds.origin.x) * sx).rounded())
                 let py = Int(((cy - bounds.origin.y) * sy).rounded())
                 let pw = max(1, Int((CGFloat(w) * sx).rounded()))
@@ -2286,5 +2293,56 @@ public final class AccessibilityEngine: @unchecked Sendable {
             excludedAppNames: excludedAppNames,
             privacyShieldEnabled: privacyShieldEnabled
         )
+    }
+
+    /// Returns the global top-left frame of the focused UI element (or an enclosing compact dialog/sheet)
+    /// so floating reply cards can stay clear of active compose boxes and modals.
+    public func focusedElementFrame(
+        excludedAppNames: Set<String> = [],
+        privacyShieldEnabled: Bool = true
+    ) -> CGRect? {
+        guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
+        let name = front.localizedName ?? ""
+        let bid = front.bundleIdentifier ?? ""
+        if PrivacyAppPolicy.isSystemSecurityOrSelf(bundleID: bid) { return nil }
+        if privacyShieldEnabled && PrivacyAppPolicy.isPrivacyBlocked(appName: name, bundleID: bid, userExcludedApps: excludedAppNames) {
+            return nil
+        }
+
+        let appEl = AXUIElementCreateApplication(front.processIdentifier)
+        AXUIElementSetMessagingTimeout(appEl, 0.06)
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+              let focused = Self.asAXElement(focusedRef) else {
+            return nil
+        }
+        AXUIElementSetMessagingTimeout(focused, 0.06)
+        let focusedRect = frameAttr(focused)
+
+        var current = focused
+        for _ in 0..<5 {
+            var parentRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(current, kAXParentAttribute as CFString, &parentRef) == .success,
+                  let parent = Self.asAXElement(parentRef) else {
+                break
+            }
+            AXUIElementSetMessagingTimeout(parent, 0.04)
+            var roleRef: CFTypeRef?
+            var subroleRef: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(parent, kAXRoleAttribute as CFString, &roleRef)
+            _ = AXUIElementCopyAttributeValue(parent, kAXSubroleAttribute as CFString, &subroleRef)
+            let role = roleRef as? String ?? ""
+            let subrole = subroleRef as? String ?? ""
+            if role == "AXWindow" || role == "AXApplication" { break }
+            if role == "AXSheet" || role == "AXDialog" || subrole == "AXDialog" || subrole == "AXWebDialog",
+               let rect = frameAttr(parent),
+               rect.width >= 120, rect.height >= 80, rect.width <= 960, rect.height <= 800 {
+                return rect
+            }
+            current = parent
+        }
+
+        guard let rect = focusedRect, rect.width >= 16, rect.height >= 12 else { return nil }
+        return rect
     }
 }

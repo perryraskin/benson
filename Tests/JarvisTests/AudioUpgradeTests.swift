@@ -5,6 +5,29 @@ import XCTest
 @testable import JarvisCore
 
 final class AudioUpgradeTests: XCTestCase {
+    func testIdleResetPreservesWakeLeadIn() throws {
+        let box = AudioRequestBox()
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 320))
+        buffer.frameLength = 320
+        let channel = try XCTUnwrap(buffer.floatChannelData?[0])
+        let chunks = OSAllocatedUnfairLock(initialState: [Int]())
+        let resets = OSAllocatedUnfairLock(initialState: 0)
+        box.configureInputFormat(format)
+        box.setEarlybirdFeed { chunk in chunks.withLock { $0.append(chunk.count) } }
+        for frame in 0...120 {
+            let loud = frame == 0 || frame == 120
+            for i in 0..<320 { channel[i] = loud ? (i.isMultiple(of: 2) ? 0.2 : -0.2) : 0 }
+            box.append(buffer, now: 10 + Double(frame) * 0.02, onLevel: { _ in },
+                       onAcousticSilence: { _ in }, onSpeechResumed: {}, onEarlybirdIdleSilence: {
+                if box.resetEarlybirdGateIfIdle() { resets.withLock { $0 += 1 } }
+            })
+        }
+        XCTAssertEqual(resets.withLock { $0 }, 1)
+        XCTAssertEqual(chunks.withLock { $0.last }, 8800 + 320)
+        XCTAssertFalse(box.resetEarlybirdGateIfIdle())
+    }
+
     func testQuietSpeechGainAndPeakProtection() {
         var control = MicrophoneGain()
         func step(_ rms: Float, _ peak: Float, enabled: Bool = true, far: Bool = true) -> Float {
@@ -190,6 +213,27 @@ final class AudioUpgradeTests: XCTestCase {
             "close tab"
         )
 
+        // Expanded gated near-misses, greetings, action verbs & "can/could/would you"
+        XCTAssertEqual(
+            WakeAndSTTManager.extractAfterWakeWord(in: "hey incent", wakeWord: "benson"),
+            ""
+        )
+        XCTAssertEqual(
+            WakeAndSTTManager.extractAfterWakeWord(in: "hi enson, check flights", wakeWord: "benson"),
+            "check flights"
+        )
+        XCTAssertEqual(
+            WakeAndSTTManager.extractAfterWakeWord(in: "incent, can you annotate the page", wakeWord: "benson"),
+            "can you annotate the page"
+        )
+        XCTAssertEqual(
+            WakeAndSTTManager.extractAfterWakeWord(in: "venson, check my email", wakeWord: "benson"),
+            "check my email"
+        )
+        XCTAssertNil(WakeAndSTTManager.extractAfterWakeWord(in: "incent", wakeWord: "benson"))
+        XCTAssertNil(WakeAndSTTManager.extractAfterWakeWord(in: "vincent can drive", wakeWord: "benson"))
+        XCTAssertNil(WakeAndSTTManager.extractAfterWakeWord(in: "the incentive open now", wakeWord: "benson"))
+
         // Ungated mentions & sentence-boundary-separated vocatives remain strictly nil
         XCTAssertNil(WakeAndSTTManager.extractAfterWakeWord(in: "vincent went home", wakeWord: "benson"))
         XCTAssertNil(WakeAndSTTManager.extractAfterWakeWord(in: "penson went home", wakeWord: "benson"))
@@ -222,7 +266,7 @@ final class AudioUpgradeTests: XCTestCase {
         XCTAssertFalse(ids.contains(8)) // byte fallback skipped
         XCTAssertFalse(ids.contains(9))
         XCTAssertTrue(tokenizer.wakeBiasTokenIDs(for: "   ").isEmpty)
-        XCTAssertEqual(EarlybirdStream.dormantWakeLogitBias, 1.25, accuracy: 0.0001)
+        XCTAssertEqual(EarlybirdStream.dormantWakeLogitBias, 1.65, accuracy: 0.0001)
     }
 
     // MARK: - 4. SoundCuePlayer Cues

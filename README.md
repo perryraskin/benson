@@ -21,6 +21,16 @@ This fork of [kenveroworks/benson](https://github.com/kenveroworks/benson) adds 
 
 [Download Benson 0.5.2 for Apple Silicon](https://github.com/perryraskin/benson/releases/tag/benson-0.5.2). It preserves commands that end with the wake word and confirms New Session with a local chime and on-screen message.
 
+## Selected upstream fixes (local build 0.5.14)
+
+This fork incorporates selected changes through [upstream v0.5.6](https://github.com/kenveroworks/benson/commit/3452209733e0dbb0d3615e6967ff668362d9c81b). The custom menu, Settings window, Fish Audio, microphone calibration, window undo, and signed Keychain helper remain in place.
+
+- Earlybird resets once per quiet pause. It keeps 550 ms before speech and 450 ms afterward to catch soft syllables.
+- **Settings > Voice > Listening > Parakeet Model** offers English (v2) and Multilingual (Ultra). Existing Ultra installations can keep using Ultra. Select a model and choose **Download** if needed. Earlybird still listens for the wake word.
+- Replies avoid focused fields and speech controls. Clarifying questions stay visible for 20 seconds. When a task reaches its step limit, Benson explains where it stopped.
+- Benson checks a fresh screenshot once after an apparently missed final click. Dense interfaces get sharper screenshots. Custom endpoints can override coordinate scaling. Native OpenAI keeps pixel coordinates.
+- Switching apps clears old annotations. Whole-page questions keep the full screenshot.
+
 ## Window controls (source builds)
 
 Say “Minimize everything” or “Minimize this window.” Benson uses macOS Accessibility and verifies each change without running AppleScript. Hidden apps, protected apps, full-screen windows, and previously minimized windows stay untouched.
@@ -52,19 +62,19 @@ Open **Settings > Voice > Microphone**. Choose **System Default** to follow macO
 Open **Settings > Voice > Listening > Wake Sensitivity** to choose how closely speech must match the wake word.
 
 - **Strict** requires the exact wake word to start a session.
-- **Balanced** (default) keeps normal wake matching. If Earlybird hears a similar name alone, Parakeet Ultra checks up to 3 seconds of audio locally after a pause. “Vincent” alone needs a second reading of “Benson” or a close spelling.
+- **Balanced** (default) keeps normal wake matching. If Earlybird hears a similar name alone, the selected Parakeet model checks up to 3 seconds of audio locally after a pause. “Vincent” alone needs a second reading of “Benson” or a close spelling.
 - **High** also accepts selected sound-alikes when both models agree. Use Balanced if someone named Vincent triggers Benson.
 
 Say “Benson, can you check this?” in one breath, or pause after “Benson.” After the chime, you have 5.5 seconds to start your request. Balanced and High recognize selected sound-alikes at the start of direct requests such as “Vincent, can you…” Strict keeps exact matching.
 
 Benson waits longer after unfinished phrases such as “could you” and responds sooner to complete requests like “undo that.” If voice activity resumes before the fallback timer expires, Benson gives the transcript up to 1.6 extra seconds to catch up. An empty wake capture shows a quiet retry message.
 
-The second check requires Earlybird and an installed Parakeet Ultra model. It starts an empty listening session. It never runs the second transcript as a command.
+The second check requires Earlybird and an installed Parakeet model. It starts an empty listening session. It never runs the second transcript as a command.
 
 ## Features
 
 - **Fast & low cost (BYOK):** Often faster than Skydive on common tasks, and at parity across most everyday desktop workflows (outside real-time games). Runs best with **Anthropic Claude Haiku 5.5** *(Recommended)* or **OpenAI GPT-6 Luna** (stateless `store: false`), with opt-in **Deep Model Escalation** (Sonnet 5.5 / Sol on hard or stuck turns), **OpenAI Fast Mode** (`service_tier: fast`, ~2x token cost), **OpenAI WebSocket Mode (Beta)** (persistent connection with automatic REST fallback), **Speculative Open-Mic Overlap**, and custom/local endpoints (**Ollama**, **LM Studio**, **MLX**, **OpenRouter**, plus a 1-click **Vercel DeepSeek 1k/s** preset) under Advanced. Uses a faster static-screen and Turn-1 pipeline, adaptive screenshot resolution (`1024px` routine, `1280px` detail/annotations), and deterministic prompt caching.
-- **Hands-free local voice ($0):** Native offline speech recognition with a selectable **Voice Engine** picker: **Earlybird-29M** (fast streaming trigger) + optional **Parakeet Ultra** on the Apple Neural Engine (recommended, ~2.5x better on casual speech, with automatic custom vocabulary boosting), built-in **Apple Speech**, or optional cloud refine (**OpenAI** `gpt-4o-mini-transcribe` or **Groq** `whisper-large-v3-turbo`). Includes **Silero VAD** speech detection, opt-in **Smart Turn v3.2** (Beta, ~16 MB CoreML download) to detect when you finish a thought, opt-in **Voice ID** (`wespeaker_v2`, Beta, macOS 15+, ~8 MB, stores only a ~1 KB local fingerprint and zero raw audio), and opt-in **Speaker Echo Cancellation** (`LocalVQE`, Beta, macOS 14.2+, ~19 MB, cancels loud laptop-speaker media via Core Audio Process Tap). Say your wake word once to start a session, keep talking naturally, or redirect Benson mid-task.
+- **Hands-free local voice ($0):** Native offline speech recognition with a selectable **Voice Engine** picker: **Earlybird-29M** (fast streaming trigger) + optional **Parakeet v2 or Ultra** on the Apple Neural Engine (recommended, ~2.5x better on casual speech, with automatic custom vocabulary boosting), built-in **Apple Speech**, or optional cloud refine (**OpenAI** `gpt-4o-mini-transcribe` or **Groq** `whisper-large-v3-turbo`). Includes **Silero VAD** speech detection, opt-in **Smart Turn v3.2** (Beta, ~16 MB CoreML download) to detect when you finish a thought, opt-in **Voice ID** (`wespeaker_v2`, Beta, macOS 15+, ~8 MB, stores only a ~1 KB local fingerprint and zero raw audio), and opt-in **Speaker Echo Cancellation** (`LocalVQE`, Beta, macOS 14.2+, ~19 MB, cancels loud laptop-speaker media via Core Audio Process Tap). Say your wake word once to start a session, keep talking naturally, or redirect Benson mid-task.
 - **Optional offline voice replies:** Build the standalone [Darian Voice](https://github.com/AustinAWay/Darian-Voice) binaries (not bundled in git) and place them in `Resources/Darian/` before running `./scripts/build_app.sh`.
 - **Instant local commands & routines ($0):** Open and close apps or websites (reusing exact-host browser tabs), custom **`shortcuts.md`** voice routines, live voice scrolling, live dictation, YouTube seeking, window tiling, screen recording, and multi-step undo.
 - **Native macOS UI & grounding:** Transcription-free floating status pill (hidden from Benson's own screenshots) with a voice-reactive orb and spring animations, warm glass chimes, a silent `Option + Space` Notch Command Bar, active watcher indicator, draining countdown bars on Undo and Confirm, live-streaming adaptive light/dark reply cards (safe inline Markdown, 1-click actions, hover to pause, scroll long replies), stronger grounding (AX BFS + 2x Retina zoom), OCR-snapped semantic on-screen drawings, interactive step-by-step guides, optional **Launch at Login**, and a keyless **Try Demo** preview.

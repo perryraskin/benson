@@ -539,7 +539,7 @@ public struct SettingsView: SettingsContainer {
                 if appState.wakeSensitivity == .strict {
                     Text("Only the exact wake word starts a session.")
                 } else if !appState.isParakeetInstalled || !appState.sttMode.usesEarlybirdTriggerWhenAvailable {
-                    Text("Use Earlybird with Parakeet Ultra installed to double-check similar names.")
+                    Text("Use Earlybird with \(appState.parakeetModelChoice.shortName) installed to double-check similar names.")
                 } else if appState.wakeSensitivity == .high {
                     Text("Both models can agree on a similar name. This may cause extra wakes.")
                 } else {
@@ -560,11 +560,14 @@ public struct SettingsView: SettingsContainer {
                 )
 
                 if appState.sttMode == .earlybird || appState.sttMode == .parakeet {
+                    settingsMenu("Parakeet Model", selection: $appState.parakeetModelChoice,
+                                 options: ParakeetModelChoice.allCases, label: { $0.displayName })
+                        .disabled(appState.isParakeetDownloading)
                     if appState.isParakeetDownloading {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.mini)
                             Text(appState.parakeetStatusNote.isEmpty
-                                 ? "Installing Parakeet Ultra (~630 MB)…"
+                                 ? "Installing \(appState.parakeetModelChoice.shortName) (~630 MB)…"
                                  : appState.parakeetStatusNote)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -575,7 +578,7 @@ public struct SettingsView: SettingsContainer {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.caption2)
                                 .foregroundStyle(.green)
-                            Text("Parakeet Ultra ready · auto-refines every command ($0 offline, unloads on sleep)")
+                            Text("\(appState.parakeetModelChoice.shortName) ready · auto-refines every command ($0 offline, unloads on sleep)")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                             Spacer()
@@ -589,7 +592,7 @@ public struct SettingsView: SettingsContainer {
                             Image(systemName: "sparkles")
                                 .font(.caption2)
                                 .foregroundStyle(.blue)
-                            Text("Recommended: add Parakeet Ultra (~630 MB, $0) for ~2.5x better accuracy on casual speech")
+                            Text("Recommended: add \(appState.parakeetModelChoice.shortName) (~630 MB, $0) for ~2.5x better accuracy on casual speech")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                             Spacer()
@@ -998,6 +1001,8 @@ public struct SettingsView: SettingsContainer {
                                 .textFieldStyle(CompactTextFieldStyle())
                                 .focused($focusedField, equals: .customModelID)
                         }
+                        settingsMenu("Coordinates", selection: $appState.customCoordinateSpace,
+                                     options: ModelCoordinateSpace.allCases, label: { $0.displayName })
                         keyRow(
                             label: "API Key",
                             placeholder: "Required for cloud; optional for localhost",
@@ -1445,7 +1450,7 @@ public struct SettingsView: SettingsContainer {
     private func voiceEngineName(_ mode: STTProviderMode) -> String {
         switch mode {
         case .earlybird: return appState.isParakeetInstalled ? "Earlybird + Parakeet ($0)" : "Earlybird (Fast, $0)"
-        case .parakeet: return "Parakeet Ultra ($0, Best Offline)"
+        case .parakeet: return "\(appState.parakeetModelChoice.shortName) ($0, Best Offline)"
         case .appleLocal: return "Apple Speech ($0, Built-in)"
         case .openAI: return "OpenAI Cloud (Accurate)"
         case .groq: return "Groq Whisper Turbo (Fast Cloud)"
