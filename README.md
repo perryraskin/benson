@@ -21,9 +21,11 @@ This fork of [kenveroworks/benson](https://github.com/kenveroworks/benson) adds 
 
 [Download Benson 0.5.2 for Apple Silicon](https://github.com/perryraskin/benson/releases/tag/benson-0.5.2). It preserves commands that end with the wake word and confirms New Session with a local chime and on-screen message.
 
-## Window controls (local build 0.5.17)
+## Window controls (local build 0.5.18)
 
 Benson sends your request to your configured AI provider. The planner uses conversation history and a live inventory of eligible windows to resolve app nicknames and follow-ups. This adds model latency and API usage to window requests.
+
+Benson scans windows alongside desktop capture on regular and speculative requests. It reads each window’s state in one Accessibility call when supported. The planner still interprets each request, so response time depends on the provider and session history.
 
 The inventory includes app names, temporary window IDs, focus and minimized state, and up to eight recent window changes. It omits window titles. The regular desktop context and screenshot settings still apply. New Session clears the window history.
 

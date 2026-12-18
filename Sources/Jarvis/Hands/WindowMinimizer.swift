@@ -84,6 +84,7 @@ actor WindowMinimizer {
     }
 
     private func snapshot(_ apps: [App]) -> String {
+        let attributes = [kAXMinimizedAttribute, kAXSubroleAttribute, "AXFullScreen"] as CFArray
         var next: [Entry] = []
         for app in apps {
             if Task.isCancelled { return "" }
@@ -93,9 +94,20 @@ actor WindowMinimizer {
             let focused = app.front ? read(ref, kAXFocusedWindowAttribute) : nil
             for window in windows {
                 AXUIElementSetMessagingTimeout(window, 0.1)
-                guard let minimized = read(window, kAXMinimizedAttribute) as? Bool,
-                      minimized || (read(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
-                        && read(window, "AXFullScreen") as? Bool != true) else { continue }
+                var values: CFArray?
+                let minimized: Bool
+                if AXUIElementCopyMultipleAttributeValues(window, attributes, [], &values) == .success,
+                   let fields = values as? [Any], fields.count == 3,
+                   let flag = fields[0] as? Bool {
+                    guard flag || (fields[1] as? String == kAXStandardWindowSubrole
+                        && fields[2] as? Bool != true) else { continue }
+                    minimized = flag
+                } else {
+                    guard let flag = read(window, kAXMinimizedAttribute) as? Bool,
+                          flag || (read(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
+                            && read(window, "AXFullScreen") as? Bool != true) else { continue }
+                    minimized = flag
+                }
                 let old = entries.first { $0.pid == app.pid && CFEqual($0.ref, window) }
                 if old == nil { serial += 1 }
                 let item = WindowInventory.Item(id: old?.item.id ?? "w\(serial)", app: app.name,

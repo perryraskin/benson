@@ -813,6 +813,7 @@ public final class JarvisOrchestrator {
 
         // Stage 1: Overlap Jev Decision Triage with off-MainActor AX + CDP + ScreenVision + Selection capture in parallel!
         let perceptionTask = Task<SpeculativePerceptionBundle?, Never> { [weak self] in
+            async let windowContext = WindowMinimizer.context()
             let axCap = useVision ? 64 : 90
             let needsWinHint = preferWindowCrop || retinaCenter != nil || isMultiMonitor || (enableCDP && isBrowserFront)
             let winHint = needsWinHint ? await Self.focusedWindowHintOffMain(for: frontPID) : nil
@@ -922,7 +923,8 @@ public final class JarvisOrchestrator {
             let imageBase64 = await Self.encodeBase64OffMain(frame?.jpegData)
             if Task.isCancelled { return nil }
 
-            var extraUntrusted: [String] = [await WindowMinimizer.context()]
+            var extraUntrusted: [String] = [await windowContext]
+            guard !Task.isCancelled else { return nil }
             if let selectedText, !selectedText.isEmpty {
                 extraUntrusted.append("SELECTED TEXT:\n\(selectedText)")
             }
@@ -2072,6 +2074,7 @@ public final class JarvisOrchestrator {
                 let effectivePreferWindowCrop = (explicitZoom != nil) ? false : preferWindowCrop
                 let pureNonVisual = (turn == 1) && !forceScreenshot && explicitZoom == nil && preOpenedNote == nil && Self.isPureNonVisualCommand(command)
                 let preVision = !pureNonVisual && ((explicitZoom != nil) || forceScreenshot || (turn >= 2 && appIsVisual) || appIsVisual)
+                async let windowContext = untrustedOrigin ? "" : WindowMinimizer.context()
                 let axCap = (preVision || turn >= 2) ? 64 : 90
                 let retryMarkerPt: CGPoint? = (unchangedScreenStreak >= 1 || lastClickROIUnchanged) ? lastClickGlobalPoint : nil
                 // Use crisp 1:1 Retina crop ONLY on explicit `zoom` or Turn-1 cursor `"this"` queries
@@ -2416,7 +2419,8 @@ public final class JarvisOrchestrator {
                 needsRepetitionRecovery = false
                 isObserveStallRecovery = false
 
-                var extraUntrusted: [String] = untrustedOrigin ? [] : [await WindowMinimizer.context()]
+                var extraUntrusted: [String] = untrustedOrigin ? [] : [await windowContext]
+                guard isTaskStillCurrent(taskID) else { return }
                 if turn == 1 {
                     if let selectedText, !selectedText.isEmpty {
                         extraUntrusted.append("SELECTED TEXT:\n\(selectedText)")
