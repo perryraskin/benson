@@ -1,90 +1,31 @@
 import AppKit
 
-enum WindowCommand: Equatable {
-    case focused, all, restore, restoreRecent, undo
-
-    static func parse(_ text: String) -> Self? {
-        var words = text.lowercased().split { $0.isWhitespace || ".,!?".contains($0) }.map(String.init)
-        for prefix in [["and"], ["now"], ["please"], ["i", "want", "you", "to"], ["i", "need", "you", "to"], ["can", "you"], ["could", "you"], ["please"]] {
-            if words.starts(with: prefix) { words.removeFirst(prefix.count) }
-        }
-        if words.last == "please" { words.removeLast() }
-        switch words.joined(separator: " ") {
-        case "minimize", "minimize window", "minimize this window", "minimize app", "minimize this",
-             "minimize it", "minimize the window", "minimize the current window", "minimize current window":
-            return .focused
-        case "minimize everything", "minimize all", "minimize all windows", "minimize all the windows",
-             "minimize all my windows", "minimize all apps", "minimize them all", "minimize all of them":
-            return .all
-        case "put it back", "put that back", "put the window back", "put it back up",
-             "bring it back", "bring that back", "bring it back up", "bring the window back",
-             "restore it", "restore that window", "unminimize it", "un minimize it", "undo the minimize":
-            return .restoreRecent
-        case "put it all back", "put everything back", "put them back", "put them all back",
-             "restore windows", "restore all windows", "restore minimized windows", "undo minimize",
-             "unminimize", "unminimize everything", "unminimize all windows":
-            return .restore
-        case "undo", "undo that", "undo it": return .undo
-        default: return nil
-        }
-    }
-}
-
-struct NamedWindowRequest: Equatable {
-    let name: String
-    let restore: Bool
-    let needsConfirmation: Bool
-
-    static func normalized(_ input: String) -> String {
-        input.lowercased().split { $0.isWhitespace || ".,!?".contains($0) }.joined(separator: " ")
+struct WindowInventory: Codable, Sendable {
+    struct Item: Codable, Sendable {
+        let id: String
+        let app: String
+        let minimized: Bool
+        let focused: Bool
     }
 
-    static func parse(_ input: String) -> Self? {
-        var text = normalized(input)
-        for prefix in ["no ", "actually ", "please ", "i want you to ", "i need you to ", "can you ", "could you ", "please "] where text.hasPrefix(prefix) {
-            text.removeFirst(prefix.count)
-        }
-        if text.hasSuffix(" please") { text.removeLast(7) }
-        if WindowCommand.parse(text) == .restoreRecent { return nil }
-        if (text.hasPrefix("bring ") || text.hasPrefix("put ")) && text.hasSuffix(" back") {
-            text = "restore " + text.drop(while: { $0 != " " }).dropFirst().dropLast(5)
-        }
-        for verb in ["minimize", "unminimize", "restore", "unminimized", "easy to minimize", "un minimize"] where text.hasPrefix(verb + " ") {
-            let name = String(text.dropFirst(verb.count + 1))
-            guard !name.isEmpty, WindowCommand.parse(text) == nil,
-                  !name.split(separator: " ").contains(where: { ["and", "then", "except", "or"].contains($0) }) else { return nil }
-            return Self(name: name, restore: verb != "minimize" && verb != "easy to minimize",
-                        needsConfirmation: verb == "unminimized" || verb == "easy to minimize")
-        }
-        return nil
+    struct Event: Codable, Sendable {
+        let operation: String
+        let ids: [String]
     }
 
-    func matches(_ app: String) -> Bool {
-        let actual = Self.normalized(app)
-        if actual == name { return true }
-        return ["t3", "t 3", "t three", "t3 code", "t three code"].contains(name)
-            && ["t3 code", "t3 code (beta)", "t3 code (nightly)"].contains(actual)
-    }
-}
+    let windows: [Item]
+    let history: [Event]
 
-struct WindowFollowUp {
-    let pid: pid_t
-    let name: String
-    let restore: Bool
-    let pending: Bool
-    let created: TimeInterval
-
-    func resolve(_ input: String, now: TimeInterval) -> Bool? {
-        guard (0...20).contains(now - created) else { return nil }
-        switch NamedWindowRequest.normalized(input) {
-        case "yes please", "do it", "please do it", "i want you to do it", "yes do it":
-            return pending ? restore : nil
-        case "restore it", "unminimize it", "no restore it", "no unminimize it", "actually restore it":
-            return true
-        case "no minimize it", "actually minimize it", "minimize it":
-            return false
-        default: return nil
+    func targets(_ op: String, _ target: String?) -> [String] {
+        guard let target, op == "minimize_window" || op == "restore_window" else { return [] }
+        let restoring = op == "restore_window"
+        let eligible = windows.filter { $0.minimized == restoring }
+        if target == "all" && !restoring { return eligible.map(\.id) }
+        if target == "recent" && restoring {
+            guard let last = history.last, last.operation == "minimize_window" else { return [] }
+            return eligible.filter { last.ids.contains($0.id) }.map(\.id)
         }
+        return eligible.filter { $0.id == target }.map(\.id)
     }
 }
 
@@ -106,8 +47,69 @@ actor WindowMinimizer {
         }
     }
 
-    private var windows: [AXUIElement] = []
+    struct App: Sendable {
+        let pid: pid_t
+        let name: String
+        let front: Bool
+    }
+
+    @MainActor
+    static func context() async -> String {
+        guard AXIsProcessTrusted() else { return "Window controls unavailable: Accessibility disabled." }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let apps = eligiblePIDs(all: true, state: AppState.shared).compactMap { pid -> App? in
+            guard let name = NSRunningApplication(processIdentifier: pid)?.localizedName else { return nil }
+            return App(pid: pid, name: name, front: front == pid)
+        }
+        return await shared.snapshot(apps)
+    }
+
+    private struct Entry {
+        let pid: pid_t
+        let ref: AXUIElement
+        let item: WindowInventory.Item
+    }
+
+    private var entries: [Entry] = []
+    private var history: [WindowInventory.Event] = []
+    private var serial = 0
     private var batchID: UUID?
+    private var batch: [String] = []
+
+    func clear() {
+        entries = []
+        history = []
+        batchID = nil
+        batch = []
+    }
+
+    private func snapshot(_ apps: [App]) -> String {
+        var next: [Entry] = []
+        for app in apps {
+            if Task.isCancelled { return "" }
+            let ref = AXUIElementCreateApplication(app.pid)
+            AXUIElementSetMessagingTimeout(ref, 0.1)
+            guard let windows = read(ref, kAXWindowsAttribute) as? [AXUIElement] else { continue }
+            let focused = app.front ? read(ref, kAXFocusedWindowAttribute) : nil
+            for window in windows {
+                AXUIElementSetMessagingTimeout(window, 0.1)
+                guard let minimized = read(window, kAXMinimizedAttribute) as? Bool,
+                      minimized || (read(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
+                        && read(window, "AXFullScreen") as? Bool != true) else { continue }
+                let old = entries.first { $0.pid == app.pid && CFEqual($0.ref, window) }
+                if old == nil { serial += 1 }
+                let item = WindowInventory.Item(id: old?.item.id ?? "w\(serial)", app: app.name,
+                    minimized: minimized, focused: focused.map { CFEqual($0, window) } ?? false)
+                next.append(Entry(pid: app.pid, ref: window, item: item))
+            }
+        }
+        entries = next
+        let present = Set(next.map(\.item.id))
+        let visibleHistory = history.map { WindowInventory.Event(operation: $0.operation, ids: $0.ids.filter(present.contains)) }
+        let inventory = WindowInventory(windows: next.map(\.item), history: visibleHistory)
+        guard let data = try? JSONEncoder().encode(inventory) else { return "" }
+        return "WINDOW INVENTORY (history oldest first): " + String(decoding: data, as: UTF8.self)
+    }
 
     private func read(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
         var value: CFTypeRef?
@@ -128,67 +130,44 @@ actor WindowMinimizer {
         return false
     }
 
-    func minimize(pids: [pid_t], all: Bool) -> (id: UUID, count: Int)? {
-        var changed: [AXUIElement] = []
-        for pid in pids {
+    func perform(op: String, target: String?, eligible: Set<pid_t>, task: UUID) -> [String] {
+        let inventory = WindowInventory(windows: entries.map(\.item), history: history)
+        let ids = inventory.targets(op, target)
+        let minimizing = op == "minimize_window"
+        var changed: [String] = []
+        for index in entries.indices where ids.contains(entries[index].item.id) {
             if Task.isCancelled { break }
-            let app = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(app, 0.5)
-            let candidates: [AXUIElement]
-            if all {
-                candidates = read(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-            } else if let ref = read(app, kAXFocusedWindowAttribute), CFGetTypeID(ref) == AXUIElementGetTypeID() {
-                candidates = [ref as! AXUIElement]
-            } else if let ref = read(app, kAXMainWindowAttribute), CFGetTypeID(ref) == AXUIElementGetTypeID() {
-                candidates = [ref as! AXUIElement]
-            } else {
-                candidates = read(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-            }
-            for window in candidates {
-                if Task.isCancelled { break }
-                AXUIElementSetMessagingTimeout(window, 0.5)
-                guard read(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
-                      read(window, "AXFullScreen") as? Bool != true else { continue }
-                if change(window, minimized: true) {
-                    changed.append(window)
-                    if !all { break }
-                }
-            }
-        }
-        guard !changed.isEmpty else { return nil }
-        let id = UUID()
-        windows = changed
-        batchID = id
-        return (id, changed.count)
-    }
-
-    func restoreOne(pid: pid_t) -> Bool {
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.5)
-        let candidates = read(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-        for window in windows.reversed() + candidates {
-            guard !Task.isCancelled else { return false }
+            let entry = entries[index]
             var owner: pid_t = 0
-            guard AXUIElementGetPid(window, &owner) == .success, owner == pid,
-                  read(window, kAXRoleAttribute) as? String == kAXWindowRole,
-                  change(window, minimized: false) else { continue }
-            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-            windows.removeAll { CFEqual($0, window) }
-            return true
+            guard eligible.contains(entry.pid), AXUIElementGetPid(entry.ref, &owner) == .success,
+                  owner == entry.pid, read(entry.ref, kAXRoleAttribute) as? String == kAXWindowRole,
+                  !minimizing || (read(entry.ref, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
+                    && read(entry.ref, "AXFullScreen") as? Bool != true),
+                  change(entry.ref, minimized: minimizing) else { continue }
+            if !minimizing { AXUIElementPerformAction(entry.ref, kAXRaiseAction as CFString) }
+            let item = entry.item
+            entries[index] = Entry(pid: owner, ref: entry.ref, item: .init(id: item.id, app: item.app,
+                minimized: minimizing, focused: false))
+            changed.append(item.id)
         }
-        return false
+        guard !changed.isEmpty else { return [] }
+        if minimizing {
+            if batchID != task { batch = [] }
+            batchID = task
+            batch += changed
+        } else {
+            batch.removeAll { changed.contains($0) }
+        }
+        history.append(.init(operation: op, ids: changed))
+        history = Array(history.suffix(8))
+        return changed
     }
 
     func restore(id: UUID, eligible: Set<pid_t>) -> Int {
         guard batchID == id else { return 0 }
-        defer { windows = []; batchID = nil }
-        var count = 0
-        for window in windows.reversed() {
-            if Task.isCancelled { break }
-            var pid: pid_t = 0
-            guard AXUIElementGetPid(window, &pid) == .success, eligible.contains(pid) else { continue }
-            if change(window, minimized: false) { count += 1 }
+        let ids = batch
+        return ids.reduce(0) { count, target in
+            count + perform(op: "restore_window", target: target, eligible: eligible, task: id).count
         }
-        return count
     }
 }

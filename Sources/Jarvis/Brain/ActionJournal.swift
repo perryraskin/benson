@@ -58,6 +58,14 @@ public final class ActionJournal {
            currentEntries.contains(where: { if case .switchedFromApp = $0 { return true }; return false }) {
             return
         }
+        if case .minimizedWindows(let id, let count) = entry,
+           let index = currentEntries.firstIndex(where: {
+               if case .minimizedWindows(let existing, _) = $0 { return existing == id }
+               return false
+           }), case .minimizedWindows(_, let previous) = currentEntries[index] {
+            currentEntries[index] = .minimizedWindows(id: id, count: previous + count)
+            return
+        }
         currentEntries.append(entry)
     }
 
@@ -153,8 +161,7 @@ public final class ActionJournal {
             case .minimizedWindows(let id, let count):
                 let eligible = WindowMinimizer.eligiblePIDs(all: true, state: AppState.shared)
                 let restored = await WindowMinimizer.shared.restore(id: id, eligible: Set(eligible))
-                if restored < count { return "Restored \(restored) of \(count) windows." }
-                return restored == 1 ? "Restored 1 window." : "Restored \(restored) windows."
+                undoneParts.append(restored == count ? "restored \(restored) window(s)" : "restored \(restored) of \(count) windows")
             case .openedURL(let url):
                 let res = await SystemToolsEngine.shared.closeBrowserTab(
                     matchingURL: url,

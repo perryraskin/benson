@@ -21,15 +21,15 @@ This fork of [kenveroworks/benson](https://github.com/kenveroworks/benson) adds 
 
 [Download Benson 0.5.2 for Apple Silicon](https://github.com/perryraskin/benson/releases/tag/benson-0.5.2). It preserves commands that end with the wake word and confirms New Session with a local chime and on-screen message.
 
-## Window restore (local build 0.5.16)
+## Window controls (local build 0.5.17)
 
-After “Minimize T3,” say “Put it back” or “Bring it back.” Benson uses the last minimize action for up to two minutes. It restores the recorded windows through macOS Accessibility without asking to run AppleScript. “Bring T3 back” targets T3 directly.
+Benson sends your request to your configured AI provider. The planner uses conversation history and a live inventory of eligible windows to resolve app nicknames and follow-ups. This adds model latency and API usage to window requests.
 
-## Voice and window controls (local build 0.5.15)
+The inventory includes app names, temporary window IDs, focus and minimized state, and up to eight recent window changes. It omits window titles. The regular desktop context and screenshot settings still apply. New Session clears the window history.
 
-- Benson loads the selected Parakeet model when wake listening starts. It keeps the model in memory across idle sessions, using more RAM to avoid repeated cold starts.
-- Say “Minimize T3” or “Restore Safari” to control one window through macOS Accessibility. T3 matches T3 Code, Beta, or Nightly. If multiple versions are running, use the full app name.
-- When Benson hears “unminimized T3” or “easy to minimize T3,” it asks before acting. Say “I want you to do it” within 20 seconds. “No, restore it” corrects the last named window request. A new command or session clears the previous target.
+The planner selects a window ID or requests a batch. Swift checks the target again through macOS Accessibility and verifies the change. Hidden apps and apps excluded by Privacy Shield are unavailable. Minimizing all windows skips full-screen and already minimized windows. Undo uses the recorded window IDs. AppleScript keeps its existing approval rules.
+
+Benson keeps the selected Parakeet model in memory while wake listening is on. This uses more idle RAM to avoid repeated cold starts.
 
 ## Selected upstream fixes (local build 0.5.14)
 
@@ -40,12 +40,6 @@ This fork incorporates selected changes through [upstream v0.5.6](https://github
 - Replies avoid focused fields and speech controls. Clarifying questions stay visible for 20 seconds. When a task reaches its step limit, Benson explains where it stopped.
 - Benson checks a fresh screenshot once after an apparently missed final click. Dense interfaces get sharper screenshots. Custom endpoints can override coordinate scaling. Native OpenAI keeps pixel coordinates.
 - Switching apps clears old annotations. Whole-page questions keep the full screenshot.
-
-## Window controls (source builds)
-
-Say “Minimize everything” or “Minimize this window.” Benson uses macOS Accessibility and verifies each change without running AppleScript. Hidden apps, protected apps, full-screen windows, and previously minimized windows stay untouched.
-
-Use the Undo button for 8 seconds or say “Undo it” within 2 minutes. “Put it all back” restores the last recorded batch while it remains the latest reversible task in this session. Benson reports how many windows it restored. Window order may change.
 
 ## Settings and voice feedback (source builds)
 

@@ -922,7 +922,7 @@ public final class JarvisOrchestrator {
             let imageBase64 = await Self.encodeBase64OffMain(frame?.jpegData)
             if Task.isCancelled { return nil }
 
-            var extraUntrusted: [String] = []
+            var extraUntrusted: [String] = [await WindowMinimizer.context()]
             if let selectedText, !selectedText.isEmpty {
                 extraUntrusted.append("SELECTED TEXT:\n\(selectedText)")
             }
@@ -1292,6 +1292,7 @@ public final class JarvisOrchestrator {
 
         let taskID = UUID()
         activeTaskID = taskID
+        windowTask = untrustedOrigin ? nil : taskID
         activeTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
@@ -1407,10 +1408,10 @@ public final class JarvisOrchestrator {
         AppState.shared.appendLog("Steer: \(trimmed)")
     }
 
-    private var windowFollowUp: WindowFollowUp?
+    private var windowTask: UUID?
 
     public func clearSession(showConfirmation: Bool = true) {
-        windowFollowUp = nil
+        windowTask = nil
         cancelWarmPerception()
         cancelActiveWork()
         LocalWatcherManager.shared.cancelAll(silent: true)
@@ -1426,6 +1427,7 @@ public final class JarvisOrchestrator {
         backgroundCDPTabID = nil
         SafetyGate.shared.clearSessionAllowlist()
         ActionJournal.shared.clear()
+        Task { await WindowMinimizer.shared.clear() }
         AppState.shared.clearBackgroundPiP()
         AppState.shared.hideUndoChip()
         AppState.shared.stopOfflineDemoTour()
@@ -1484,7 +1486,7 @@ public final class JarvisOrchestrator {
     /// Put Jarvis completely dormant until the wake word ("Jarvis") or manual hotkey is triggered again.
     /// Immediately cancels active work, hides the status pill (0ms), and ends the session.
     public func sleepListening(reason: String? = nil) {
-        windowFollowUp = nil
+        windowTask = nil
         WakeAndSTTManager.shared.cancelPendingCloudSTT()
         WakeAndSTTManager.shared.cancelPendingCaptureForExternalCommand()
         cancelSpeculativeDraft()
@@ -1631,7 +1633,7 @@ public final class JarvisOrchestrator {
             if !localReply.isEmpty {
                 state.appendLog("Jarvis: \(localReply)")
                 SoundCuePlayer.shared.play(.done)
-                state.showReply(localReply, autoHideAfter: windowFollowUp?.pending == true ? 20 : 2.5)
+                state.showReply(localReply, autoHideAfter: 2.5)
             }
             return
         }
@@ -1964,6 +1966,7 @@ public final class JarvisOrchestrator {
                     shellAllowed: state.enableShellAndAppleScript,
                     backgroundMode: state.backgroundModeEnabled,
                     privacyEnabled: privacyEnabled,
+                    extraUntrustedContext: untrustedOrigin ? [] : [await WindowMinimizer.context()],
                     coordinateSpace: route.coordinateSpace
                 )
 
@@ -2413,7 +2416,7 @@ public final class JarvisOrchestrator {
                 needsRepetitionRecovery = false
                 isObserveStallRecovery = false
 
-                var extraUntrusted: [String] = []
+                var extraUntrusted: [String] = untrustedOrigin ? [] : [await WindowMinimizer.context()]
                 if turn == 1 {
                     if let selectedText, !selectedText.isEmpty {
                         extraUntrusted.append("SELECTED TEXT:\n\(selectedText)")
@@ -3348,52 +3351,6 @@ public final class JarvisOrchestrator {
         }.value
     }
 
-    private func handleNamedWindow(_ raw: String, previous: WindowFollowUp?, taskID: UUID?) async -> String? {
-        let now = ProcessInfo.processInfo.systemUptime
-        let correction = previous?.resolve(raw, now: now)
-        let request = NamedWindowRequest.parse(raw)
-        guard correction != nil || request != nil else { return nil }
-        let state = AppState.shared
-        let allowed = Set(WindowMinimizer.eligiblePIDs(all: true, state: state))
-        let apps = NSWorkspace.shared.runningApplications.filter { allowed.contains($0.processIdentifier) }
-        let target: NSRunningApplication
-        let restore: Bool
-        if let previous, let correction {
-            guard let app = apps.first(where: { $0.processIdentifier == previous.pid && $0.localizedName == previous.name }) else {
-                return "That app is no longer available."
-            }
-            target = app
-            restore = correction
-        } else if let request {
-            let matches = apps.filter { request.matches($0.localizedName ?? "") }
-            guard let app = matches.first else { return nil }
-            guard matches.count == 1 else { return "Which app do you mean? \(matches.compactMap(\.localizedName).joined(separator: " or "))?" }
-            target = app
-            restore = request.restore
-        } else { return nil }
-        let pid = target.processIdentifier
-        guard let name = target.localizedName else { return nil }
-        guard AXIsProcessTrusted() else { return "Enable Accessibility for Benson to control windows." }
-        let pending = correction == nil && request?.needsConfirmation == true
-        windowFollowUp = WindowFollowUp(pid: pid, name: name, restore: restore, pending: pending, created: now)
-        if pending { return "\(restore ? "Restore" : "Minimize") \(name)? Say “do it” to confirm." }
-        if restore {
-            let restored = await WindowMinimizer.shared.restoreOne(pid: pid)
-            guard restored else { return "No minimized window could be restored for \(name)." }
-            state.hideUndoChip()
-            return "Restored \(name)."
-        }
-        guard let batch = await WindowMinimizer.shared.minimize(pids: [pid], all: false) else {
-            return "No eligible window could be minimized for \(name)."
-        }
-        guard !Task.isCancelled, taskID == activeTaskID else { return "" }
-        let journal = ActionJournal.shared
-        journal.beginTask(command: raw, priorFrontmostBundleID: nil, priorFrontmostName: nil)
-        journal.record(.minimizedWindows(id: batch.id, count: batch.count))
-        if let summary = journal.finishTask() { state.showUndoChip(summary: summary, durationSeconds: 8) }
-        return "Minimized \(name)."
-    }
-
     private func tryLocalFastPath(
         _ raw: String,
         fromOpenSession: Bool = false,
@@ -3404,8 +3361,6 @@ public final class JarvisOrchestrator {
         warmPerceptionMeta: WarmPerceptionMeta? = nil
     ) async -> (reply: String?, reusedDesktop: DesktopContextSnapshot?) {
         let edgeTrim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?,;:"))
-        let previousWindow = windowFollowUp
-        windowFollowUp = nil
         let rawLow = raw.lowercased().trimmingCharacters(in: edgeTrim)
         let strippedRaw = Self.stripLeadingFillersAndPoliteLead(raw)
         let cleanedRaw = strippedRaw.trimmingCharacters(in: edgeTrim)
@@ -3538,42 +3493,6 @@ public final class JarvisOrchestrator {
         let privacyOn = state.enablePrivacyShield
         let excludedApps = privacyOn ? state.excludedAppNameSet() : Set<String>()
 
-        if !untrustedOrigin, expansionDepth == 0,
-           let reply = await handleNamedWindow(raw, previous: previousWindow, taskID: taskID) {
-            recordTier0SessionExchange(command: raw, summary: reply)
-            return (reply, nil)
-        }
-
-        if !untrustedOrigin, let windowCommand = WindowCommand.parse(low) {
-            let journal = ActionJournal.shared
-            switch windowCommand {
-            case .focused, .all:
-                guard AXIsProcessTrusted() else { return ("Enable Accessibility for Benson to minimize windows.", nil) }
-                let all = windowCommand == .all
-                let pids = WindowMinimizer.eligiblePIDs(all: all, state: state)
-                guard let batch = await WindowMinimizer.shared.minimize(pids: pids, all: all) else {
-                    return ("No eligible windows could be minimized.", nil)
-                }
-                journal.beginTask(command: raw, priorFrontmostBundleID: nil, priorFrontmostName: nil)
-                journal.record(.minimizedWindows(id: batch.id, count: batch.count))
-                if let summary = journal.finishTask() {
-                    state.showUndoChip(summary: summary, durationSeconds: 8)
-                    return ("Minimized \(summary).", nil)
-                }
-                return ("", nil)
-            case .restore, .restoreRecent, .undo:
-                if journal.lastTaskMinimizedWindows,
-                   windowCommand == .restore || (journal.lastCompletedTask?.finishedAt.timeIntervalSinceNow ?? -121) > -120 {
-                    state.hideUndoChip()
-                    let reply = await journal.rewindLastTask(allowAppleScript: false, cdpPort: nil)
-                    return (reply, nil)
-                }
-                if windowCommand == .restore || windowCommand == .restoreRecent || low.contains("undo it") {
-                    return ("No recently minimized windows to restore.", nil)
-                }
-            }
-        }
-
         // C11b: Tier-0 Multi-Step Rewind ("undo all of that", "rewind that", "undo what you just did")
         let rewindPhrases: Set<String> = [
             "undo all of that", "rewind that", "undo what you just did",
@@ -3634,6 +3553,7 @@ public final class JarvisOrchestrator {
             await runTier0KeyAction { InputInjector.shared.pressHotkey(["cmd", "v"]) }
             return ("", nil)
         case "undo", "undo that":
+            if ActionJournal.shared.lastTaskMinimizedWindows { return (nil, nil) }
             await runTier0KeyAction { InputInjector.shared.pressHotkey(["cmd", "z"]) }
             return ("", nil)
         case "redo", "redo that":
@@ -4944,7 +4864,7 @@ public final class JarvisOrchestrator {
         case "click", "double_click", "right_click", "ocr_click", "drag", "hover", "scroll",
              "type_text", "replace_selection", "hotkey", "key",
              "ax_press", "ax_set_value", "ax_menu",
-             "open_app", "open_url", "cdp_eval", "applescript", "shell":
+             "minimize_window", "restore_window", "open_app", "open_url", "cdp_eval", "applescript", "shell":
             return true
         default:
             return false
@@ -5880,6 +5800,21 @@ public final class JarvisOrchestrator {
             }.value
             return SingleExecResult(ok ? "key \(key)" : "unknown key '\(key)' (use delete, return, escape, tab, etc.)", failed: !ok)
 
+        case "minimize_window", "restore_window":
+            guard let taskID, windowTask == taskID, isTaskStillCurrent(taskID), AXIsProcessTrusted() else {
+                return SingleExecResult("Window control requires a current user request and Accessibility.", failed: true)
+            }
+            let eligible = Set(WindowMinimizer.eligiblePIDs(all: true, state: state))
+            let changed = await WindowMinimizer.shared.perform(op: a.op, target: a.target, eligible: eligible, task: taskID)
+            guard !changed.isEmpty, isTaskStillCurrent(taskID) else {
+                return SingleExecResult("Window unavailable or already in the requested state. Check the current inventory. Do not script.", failed: true)
+            }
+            if a.op == "minimize_window" {
+                ActionJournal.shared.record(.minimizedWindows(id: taskID, count: changed.count))
+            }
+            let result = "\(a.op) verified: \(changed.joined(separator: ", "))"
+            state.appendLog(result)
+            return SingleExecResult(result)
         case "open_app":
             guard let target = a.target else { return SingleExecResult("missing target", failed: true) }
             let canonical = Self.canonicalAppName(target)
@@ -6851,7 +6786,6 @@ public final class JarvisOrchestrator {
         let trimChars = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?,;:"))
         let cleaned = stripLeadingFillersAndPoliteLead(raw).trimmingCharacters(in: trimChars)
         let low = cleaned.lowercased()
-        if WindowCommand.parse(low) != nil || NamedWindowRequest.parse(low) != nil { return true }
         if WakeAndSTTManager.isDirectSleepCommand(low) { return true }
         if ScreenRecorderEngine.parseCommand(cleaned) != nil { return true }
         if LocalWatcherManager.isCancelWatchersCommand(cleaned) || LocalWatcherManager.parseWatchCommand(cleaned) != nil { return true }
