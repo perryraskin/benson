@@ -21,6 +21,18 @@ This fork of [kenveroworks/benson](https://github.com/kenveroworks/benson) adds 
 
 [Download Benson 0.5.2 for Apple Silicon](https://github.com/perryraskin/benson/releases/tag/benson-0.5.2). It preserves commands that end with the wake word and confirms New Session with a local chime and on-screen message.
 
+## Selected upstream changes (local build 0.5.19)
+
+Benson distinguishes direct wake requests from mentions of its name. It waits less after complete commands and gives unfinished phrases more time. Open-mic follow-ups can include natural questions and short answers to a question Benson just asked.
+
+Moving the mouse during an action pauses the task. Click **Resume** or say “continue” to let Benson look again. Pauses expire after five minutes. Press Escape twice to stop.
+
+Benson can find a control by its label when a step runs, check for an expected result and stop the batch if a step fails. Temporary provider errors get up to two retries before the first streamed action or reply. Retries stay with the selected provider.
+
+The last 200 timing records live in `~/Library/Logs/Benson/stage-timings.jsonl`. They include word counts and elapsed times for speech processing, dispatch, first streamed output, first action and completion when available. They omit transcripts and screenshots. Screenshot hashing samples rows directly when possible. Reply cards reuse Markdown rendering for unchanged text.
+
+This build keeps Fish Audio, Parakeet English v2 with Ultra fallback, the existing Keychain helper and on-demand screenshots. It does not include upstream’s rolling screen history.
+
 ## Window controls (local build 0.5.18)
 
 Benson sends your request to your configured AI provider. The planner uses conversation history and a live inventory of eligible windows to resolve app nicknames and follow-ups. This adds model latency and API usage to window requests.

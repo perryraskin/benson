@@ -425,7 +425,15 @@ public final class AppState: ObservableObject {
 
     @Published var speechState: SpeechState = .idle
     @Published var previewActive = false
-    @Published public var phase: JarvisPhase = .sleeping
+    @Published public var phase: JarvisPhase = .sleeping {
+        didSet {
+            if phase == .acting && !pausedByUserTakeover { StageTimingRecorder.shared.mark(.firstAction) }
+            if (phase == .sleeping || phase == .error), StageTimingRecorder.shared.hasDispatchedTurn,
+               let turn = StageTimingRecorder.shared.finishTurn() {
+                appendLog(StageTimingRecorder.summaryLine(turn))
+            }
+        }
+    }
     @Published public var isSessionAwake: Bool = false
     @Published public var isWakeListeningEnabled: Bool = true
 
@@ -472,6 +480,8 @@ public final class AppState: ObservableObject {
     @Published public var liveStatusText: String = ""
     /// Brief (~1 s) emerald stroke flash on the status pill acknowledging a live steering note.
     @Published public var steeringNotedFlash: Bool = false
+    /// True while a task is paused because the user took the mouse (the status pill shows a Resume button).
+    @Published public var pausedByUserTakeover: Bool = false
     /// C13: Compact clickable Mini-PiP preview of background CDP browser actions.
     @Published public var backgroundPiPThumbnail: Data? = nil
     @Published public var backgroundPiPTabID: String? = nil
@@ -1164,6 +1174,11 @@ public final class AppState: ObservableObject {
     ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if ShortAnswerWindow.replyInvitesAnswer(trimmed) {
+            ShortAnswerWindow.open(forSeconds: 20)
+        } else {
+            ShortAnswerWindow.close()
+        }
         if let rect = Self.replySamplingRect(for: anchor),
            let luma = ScreenVisionEngine.shared.regionLuminance(in: rect) {
             self.replyUseLightSurface = Self.shouldUseLightReplyCard(backgroundLuminance: luma)
@@ -1206,6 +1221,7 @@ public final class AppState: ObservableObject {
     }
 
     public func dismissReply() {
+        ShortAnswerWindow.close()
         replyHideTask?.cancel()
         isReplyHoverPaused = false
         isReplyStreaming = false

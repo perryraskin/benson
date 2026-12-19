@@ -282,7 +282,19 @@ public final class HUDOverlayController {
         maxCardWidth: CGFloat = 350,
         maxBodyHeight: CGFloat = 280
     ) -> Bool {
-        let measuredText = plainTextForMeasurement(text)
+        shouldScrollReplyBody(
+            measuredText: plainTextForMeasurement(text),
+            maxCardWidth: maxCardWidth,
+            maxBodyHeight: maxBodyHeight
+        )
+    }
+
+    /// Same check on text that has already been reduced to plain characters by `plainTextForMeasurement`.
+    internal static func shouldScrollReplyBody(
+        measuredText: String,
+        maxCardWidth: CGFloat,
+        maxBodyHeight: CGFloat
+    ) -> Bool {
         guard !measuredText.isEmpty else { return false }
         let isCompactSingleLine = measuredText.count <= 44 && !measuredText.contains("\n")
         if isCompactSingleLine { return false }
@@ -1533,20 +1545,21 @@ private struct TypewriterReplyCardView: View {
         let bodyAttr = (!isStreaming && hasStructuredHeader)
             ? HUDOverlayController.safeMarkdownAttributedString(from: bodyPlain)
             : AttributedString()
+        let renderCache = ReplyTextRenderCache.shared
         let fullAttr = (!isStreaming && !hasStructuredHeader)
-            ? HUDOverlayController.safeMarkdownAttributedString(from: fullText)
+            ? renderCache.markdown(fullText)
             : AttributedString()
         let totalDisplayChars: Int = {
             if isStreaming { return fullText.count }
             if hasStructuredHeader { return headerAttr.characters.count + 1 + bodyAttr.characters.count }
             return fullAttr.characters.count
         }()
-        let plainForCompact = isStreaming ? fullText : HUDOverlayController.plainTextForMeasurement(fullText)
+        let plainForCompact = isStreaming ? fullText : renderCache.plainText(fullText)
         let hasAction = (actionLabel?.isEmpty == false) && onAction != nil
         let isCompactSingleLine = plainForCompact.count <= 44 && !plainForCompact.contains("\n")
         let cornerRadius: CGFloat = (isCompactSingleLine && !hasAction) ? 20 : 18
-        let needsScroll = HUDOverlayController.shouldScrollReplyBody(
-            text: fullText,
+        let needsScroll = renderCache.needsScroll(
+            fullText,
             maxCardWidth: 350,
             maxBodyHeight: Self.maxBodyHeight
         )
@@ -2222,5 +2235,60 @@ private struct HandDrawnArrowShape: Shape {
         p.addLine(to: end)
         p.addLine(to: p2)
         return p
+    }
+}
+
+/// One-entry memo of the reply card's per-text work: the Markdown parse, the plain-text reduction and the
+/// scroll measurement. The typewriter re-renders the card every 10 ms while the text itself is unchanged,
+/// so without this each tick re-parsed the Markdown up to three times and laid the text out once.
+/// Each value is a pure function of its inputs, so a hit returns exactly what a fresh computation would.
+@MainActor
+final class ReplyTextRenderCache {
+    static let shared = ReplyTextRenderCache()
+
+    /// Fresh computations so far, by kind (for tests).
+    private(set) var markdownParses = 0
+    private(set) var plainTextReductions = 0
+    private(set) var scrollMeasurements = 0
+
+    private var markdownKey: String?
+    private var markdownValue = AttributedString()
+    private var plainKey: String?
+    private var plainValue = ""
+    private var scrollKey: String?
+    private var scrollWidth: CGFloat = 0
+    private var scrollHeight: CGFloat = 0
+    private var scrollValue = false
+
+    func markdown(_ text: String) -> AttributedString {
+        if markdownKey == text { return markdownValue }
+        markdownParses += 1
+        markdownValue = HUDOverlayController.safeMarkdownAttributedString(from: text)
+        markdownKey = text
+        return markdownValue
+    }
+
+    func plainText(_ text: String) -> String {
+        if plainKey == text { return plainValue }
+        plainTextReductions += 1
+        plainValue = HUDOverlayController.plainTextForMeasurement(text)
+        plainKey = text
+        return plainValue
+    }
+
+    func needsScroll(_ text: String, maxCardWidth: CGFloat, maxBodyHeight: CGFloat) -> Bool {
+        if scrollKey == text, scrollWidth == maxCardWidth, scrollHeight == maxBodyHeight {
+            return scrollValue
+        }
+        scrollMeasurements += 1
+        scrollValue = HUDOverlayController.shouldScrollReplyBody(
+            measuredText: plainText(text),
+            maxCardWidth: maxCardWidth,
+            maxBodyHeight: maxBodyHeight
+        )
+        scrollKey = text
+        scrollWidth = maxCardWidth
+        scrollHeight = maxBodyHeight
+        return scrollValue
     }
 }

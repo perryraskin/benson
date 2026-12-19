@@ -282,6 +282,8 @@ public final class NotchCommandBarController: NSObject, NSWindowDelegate {
         } else {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 90_000_000)
+                StageTimingRecorder.shared.beginTurn(source: "typed", wordCount: cmd.split(whereSeparator: { $0.isWhitespace }).count)
+                StageTimingRecorder.shared.mark(.dispatch)
                 JarvisOrchestrator.shared.handleUserCommand(cmd)
             }
         }

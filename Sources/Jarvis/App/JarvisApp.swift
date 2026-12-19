@@ -364,7 +364,7 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSWindowD
         }
         InputInjector.shared.onHumanMouseOverride = {
             Task { @MainActor in
-                JarvisOrchestrator.shared.emergencyStop(reason: "Paused — you moved the mouse.")
+                JarvisOrchestrator.shared.pauseForUserTakeover()
             }
         }
         InputInjector.shared.onCursorGlideFrame = { pt in

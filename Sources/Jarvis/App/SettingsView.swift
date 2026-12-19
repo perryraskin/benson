@@ -1758,6 +1758,8 @@ public struct SettingsView: SettingsContainer {
         guard !cmd.isEmpty else { return }
         manualCommand = ""
         dismissFocus()
+        StageTimingRecorder.shared.beginTurn(source: "typed", wordCount: cmd.split(whereSeparator: { $0.isWhitespace }).count)
+        StageTimingRecorder.shared.mark(.dispatch)
         JarvisOrchestrator.shared.handleUserCommand(cmd)
     }
 
