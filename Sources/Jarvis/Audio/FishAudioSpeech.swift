@@ -1,6 +1,12 @@
 import Foundation
 
 enum FishAudioSpeech {
+    private static let endpoint = URL(string: "https://api.fish.audio/v1/tts")!
+
+    static func prewarm() {
+        LLMNetworking.prewarm(url: endpoint, session: .shared)
+    }
+
     static let referenceKey = "jarvis.fishAudioReference"
 
     static let speedKey = "jarvis.fishAudioSpeed"
@@ -45,7 +51,7 @@ enum FishAudioSpeech {
             throw RequestError.missingSettings
         }
 
-        var request = URLRequest(url: URL(string: "https://api.fish.audio/v1/tts")!, timeoutInterval: 15)
+        var request = URLRequest(url: endpoint, timeoutInterval: 15)
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -59,7 +65,7 @@ enum FishAudioSpeech {
         guard (200..<300).contains(response.statusCode) else { throw RequestError.httpStatus(response.statusCode) }
         guard response.mimeType == "audio/pcm" else { throw RequestError.invalidResponse }
 
-        let chunkSize = 5_760
+        let chunkSize = DarianTTSPlayer.initialJitterBytes
         var chunk = Data()
         chunk.reserveCapacity(chunkSize)
         var receivedAudio = false

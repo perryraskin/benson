@@ -399,6 +399,13 @@ public enum OpenMicAddressee {
         "use", "try", "pick", "choose"
     ]
 
+    static func shouldInterrupt(_ partial: String, speaking reply: String) -> Bool {
+        let heard = words(partial)
+        guard heard.count >= 2, shouldShowListeningOrb(partial, shortAnswerWindowOpen: false) else { return false }
+        let spoken = words(reply)
+        return !spoken.indices.contains { spoken[$0...].starts(with: heard) }
+    }
+
     private static func words(_ text: String) -> [String] {
         text.lowercased()
             .replacingOccurrences(of: "’", with: "'")

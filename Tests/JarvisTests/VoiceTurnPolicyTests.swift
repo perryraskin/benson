@@ -9,6 +9,14 @@ final class VoiceTurnPolicyTests: XCTestCase {
 
     private let english = VoiceLexicon.Resolved(.builtIn, preferredLanguages: ["en-US"])
 
+    func testInterruptWithDirectedSpeech() {
+        XCTAssertTrue(OpenMicAddressee.shouldInterrupt("open the calendar", speaking: "Here is the weather."))
+        XCTAssertTrue(OpenMicAddressee.shouldInterrupt("what is on my screen", speaking: "The time is noon."))
+        XCTAssertFalse(OpenMicAddressee.shouldInterrupt("Open the calendar!", speaking: "You can open the calendar here."))
+        XCTAssertFalse(OpenMicAddressee.shouldInterrupt("yeah", speaking: "Ready."))
+        XCTAssertFalse(OpenMicAddressee.shouldInterrupt("we had lunch yesterday", speaking: "Ready."))
+    }
+
     // MARK: - Dormant wake requires direct address (voice Bug 2)
 
     func testDormantWakeIgnoresNounMentions() {

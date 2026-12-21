@@ -21,6 +21,12 @@ This fork of [kenveroworks/benson](https://github.com/kenveroworks/benson) adds 
 
 [Download Benson 0.5.2 for Apple Silicon](https://github.com/perryraskin/benson/releases/tag/benson-0.5.2). It preserves commands that end with the wake word and confirms New Session with a local chime and on-screen message.
 
+## Voice interruptions and latency (local build 0.5.20)
+
+Enable **Interrupt While Speaking** to lower playback volume when speech starts. Say “stop” to end a reply or use the wake word for a new request. During an open conversation, a directed follow-up can interrupt without the wake word. Benson restores the volume after 900 ms if it hears no clear request. Confirmation prompts keep the mic muted during playback. This uses the existing local speech detector and recognizer.
+
+Fish Audio warms its connection with a throttled HEAD request containing no key or speech. Playback can start with 30 ms of PCM instead of 120 ms. Typed requests also warm the model connection during setup, adapted from [upstream](https://github.com/kenveroworks/benson/commit/fec9dd4).
+
 ## Selected upstream changes (local build 0.5.19)
 
 Benson distinguishes direct wake requests from mentions of its name. It waits less after complete commands and gives unfinished phrases more time. Open-mic follow-ups can include natural questions and short answers to a question Benson just asked.

@@ -118,6 +118,7 @@ final class AudioRequestBox: @unchecked Sendable {
     private var lastEarlybirdFedCursor: Int64 = 0
     private var emittedIdleResetForSilence: Bool = false
     private var isMutedForTTS: Bool = false
+    private var bargeInGate = false
     private var isCommandActiveGate: Bool = false
     private var lastMeterUpdate: CFAbsoluteTime = 0
     private var ambientFloorRMS: Float = 0.0012
@@ -189,6 +190,10 @@ final class AudioRequestBox: @unchecked Sendable {
             enhancerGeneration &+= 1
             emittedIdleResetForSilence = false
         }
+    }
+
+    func setBargeInGate(_ active: Bool) {
+        lock.withLock { bargeInGate = active }
     }
 
     func setCommandActive(_ active: Bool) {
@@ -687,7 +692,7 @@ final class AudioRequestBox: @unchecked Sendable {
                 // Fresh utterance onset: anchor with 600 ms pre-roll so quiet opening consonants (/h/, /s/, /f/) are never clipped!
                 lastSpeechOnsetCursor = max(muteEndCursor, totalWritten - 9_600)
             }
-            if isCommandActiveGate && speechActive && silentGap >= 0.16 && (now - lastResumeNotifyAt) >= 0.15 {
+            if (bargeInGate || (isCommandActiveGate && speechActive)) && silentGap >= 0.16 && (now - lastResumeNotifyAt) >= 0.15 {
                 lastResumeNotifyAt = now
                 outputs.emitResumed = true
             }
@@ -1288,7 +1293,9 @@ public final class WakeAndSTTManager {
     private var capturedViaManualTrigger = false
     private var capturedViaPushToTalk = false
     private var pttModeAtCapture: PushToTalkMode = .command
-    private var isTTSBargeInActive = false
+    private var isTTSBargeInActive = false {
+        didSet { requestBox.setBargeInGate(isTTSBargeInActive) }
+    }
     private var voiceProcessingEnabled = false
     private var pendingDisableVoiceProcessing = false
     private var deferNextBargeInReset = false
@@ -2050,6 +2057,7 @@ public final class WakeAndSTTManager {
             } else {
                 updateVoiceProcessingDucking(active: true)
             }
+            requestBox.setMuted(false)
             isTTSBargeInActive = true
             SileroVADController.shared.resetStreamState()
             resetSmartTurnPauseState(clearAudio: true)
@@ -2517,6 +2525,10 @@ public final class WakeAndSTTManager {
     }
 
     private func handleSpeechResumed() {
+        if isTTSBargeInActive && !isCommandActive {
+            DarianTTSPlayer.shared.softenDuringInterruption()
+            return
+        }
         resetSmartTurnPauseState(clearAudio: false)
         hasFiredPerceptionWarmup = false
         if hasFiredSpeculativeDraft {
@@ -2862,25 +2874,23 @@ public final class WakeAndSTTManager {
             return
         }
 
-        // 1.2 C17d: Natural TTS Barge-In — while Jarvis is speaking with AEC active, let the user
-        // cut Jarvis off mid-sentence ONLY with an explicit "stop" or wake word (never casual 3-word speaker echo!).
-        if isTTSBargeInActive && DarianTTSPlayer.shared.isSpeaking && !tailText.isEmpty {
-            let bargeStop = Self.isExplicitStopIntent(tailText, wakeWord: appState.wakeWord)
-            let bargeWake = Self.extractAfterWakeWord(in: fullText, wakeWord: appState.wakeWord) != nil
-            if bargeStop || bargeWake {
-                // Defer AEC teardown and skip VAD/STT stream resets when interrupting TTS with a wake command
-                // (since step 4 hasn't flipped `isCommandActive = true` yet on this transcript tick).
-                let deferForWake = bargeWake && !bargeStop
-                if deferForWake {
-                    deferNextBargeInReset = true
-                }
-                DarianTTSPlayer.shared.stop(unmuteImmediately: true)
-                deferNextBargeInReset = false
-                if bargeStop {
-                    lastProcessedTranscriptLength = lower.count
-                    beginRecognitionSession()
-                    return
-                }
+        let speech = DarianTTSPlayer.shared
+        if isTTSBargeInActive && speech.isSpeaking && !tailText.isEmpty {
+            let stop = Self.isExplicitStopIntent(tailText, wakeWord: appState.wakeWord)
+            let wake = Self.extractAfterWakeWord(in: fullText, wakeWord: appState.wakeWord, requireDirectAddress: true) != nil
+                && !Self.looksLikeThirdPersonOrHypothetical(fullText)
+            let followUp = appState.isSessionAwake && appState.phase == .sleeping
+                && !appState.previewActive && !isCommandActive && !isCommittingCommand
+                && cloudRefineTask == nil && !JarvisOrchestrator.shared.hasRunningTask
+                && OpenMicAddressee.shouldInterrupt(tailText, speaking: speech.spokenText)
+            guard stop || wake || followUp else { return }
+            deferNextBargeInReset = !stop
+            speech.stop(unmuteImmediately: true)
+            deferNextBargeInReset = false
+            if stop {
+                lastProcessedTranscriptLength = lower.count
+                beginRecognitionSession()
+                return
             }
         }
 

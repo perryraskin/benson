@@ -502,6 +502,7 @@ public final class JarvisOrchestrator {
     /// Zero-cost background TCP + TLS 1.3 pre-warming (or ANE Parakeet warm-load) on speech onset.
     public func prewarmActiveProvider() {
         let state = AppState.shared
+        if state.voiceReplyChoice == .fishAudio { FishAudioSpeech.prewarm() }
         let mode = state.sttMode
         if mode == .parakeet || (mode == .earlybird && ParakeetLocalSTT.isModelDownloaded()) {
             ParakeetLocalSTT.shared.warmLoadIfInstalled()
@@ -515,11 +516,15 @@ public final class JarvisOrchestrator {
             JevClient.shared.prewarmConnection()
         }
         guard let route = resolveProviderRoute() else { return }
+        prewarmModelConnection(route, warmSocket: true)
+    }
+
+    private func prewarmModelConnection(_ route: ProviderRoute, warmSocket: Bool) {
         switch route.label {
         case "Anthropic": AnthropicClient.shared.prewarmConnection()
         case "OpenAI":
             OpenAIClient.shared.prewarmConnection()
-            if OpenAIClient.shared.useWebSocketMode {
+            if warmSocket && OpenAIClient.shared.useWebSocketMode {
                 let apiKey = route.apiKey
                 let modelID = route.modelID(for: .vision)
                 Task {
@@ -1842,6 +1847,11 @@ public final class JarvisOrchestrator {
                 PopoverMetricsState.shared.onRequestOpenSettingsPopover?()
             }
             return
+        }
+
+        if commandWAV == nil && matchingDraft == nil {
+            prewarmModelConnection(route, warmSocket: false)
+            if state.voiceReplyChoice == .fishAudio { FishAudioSpeech.prewarm() }
         }
 
         // TTL-aware pruning of expired cached screenshots before Turn 1 (keeps prompt text intact).

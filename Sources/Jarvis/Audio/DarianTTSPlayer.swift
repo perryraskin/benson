@@ -104,7 +104,7 @@ public final class DarianTTSPlayer {
     /// Canonical 24 kHz mono Float32 format shared with `WakeAndSTTManager.ttsPlaybackFormat`.
     public nonisolated static let playbackFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
     /// Initial ~30 ms jitter buffer (720 samples * 2 bytes/sample at 24 kHz Int16 mono) before calling `play()`.
-    private nonisolated static let initialJitterBytes = 1_440
+    nonisolated static let initialJitterBytes = 1_440
 
     private var activeSynthTask: Task<Void, Never>?
     private var unmuteTask: Task<Void, Never>?
@@ -129,6 +129,21 @@ public final class DarianTTSPlayer {
 
     public var isSpeaking: Bool {
         isStreamPlaying || (player?.isPlaying ?? false) || activeSynthTask != nil
+    }
+
+    private(set) var spokenText = ""
+    private var duckTask: Task<Void, Never>?
+
+    func softenDuringInterruption() {
+        guard usingBargeInAEC, isStreamPlaying, let node = activePlayerNode, duckTask == nil else { return }
+        let original = node.volume
+        node.volume = original * 0.25
+        duckTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled, let self else { return }
+            if self.activePlayerNode === node { node.volume = original }
+            self.duckTask = nil
+        }
     }
 
     private init() {}
@@ -171,6 +186,7 @@ public final class DarianTTSPlayer {
         }
 
         stop(unmuteImmediately: false)
+        spokenText = cleaned
         AppState.shared.previewActive = preview
         AppState.shared.speechState = .preparing
         generation += 1
@@ -178,9 +194,11 @@ public final class DarianTTSPlayer {
 
         // C17d: Optional VoiceProcessingIO AEC barge-in (lets user speak over Jarvis),
         // otherwise hard-mute mic capture so Jarvis never hears its own voice.
-        if AppState.shared.enableTTSBargeIn, WakeAndSTTManager.shared.setTTSBargeInActive(true) {
+        if AppState.shared.enableTTSBargeIn, AppState.shared.phase != .confirming,
+           WakeAndSTTManager.shared.setTTSBargeInActive(true) {
             usingBargeInAEC = true
         } else {
+            if usingBargeInAEC { _ = WakeAndSTTManager.shared.setTTSBargeInActive(false) }
             usingBargeInAEC = false
             WakeAndSTTManager.shared.setOutputSpeechMuted(true)
         }
@@ -258,6 +276,9 @@ public final class DarianTTSPlayer {
         let wasStandalone = !activePlayerIsShared && activePlayerNode != nil
         activePlayerNode = nil
         activePlayerIsShared = false
+        duckTask?.cancel()
+        duckTask = nil
+        spokenText = ""
         isStreamPlaying = false
         AppState.shared.speechState = .idle
         AppState.shared.previewActive = false
@@ -441,6 +462,9 @@ public final class DarianTTSPlayer {
         }
         activePlayerNode = nil
         activePlayerIsShared = false
+        duckTask?.cancel()
+        duckTask = nil
+        spokenText = ""
         isStreamPlaying = false
         AppState.shared.speechState = .idle
         AppState.shared.previewActive = false
