@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/a097c641-787c-4eeb-92fe-eb5b4cdb278a
 
 This fork of [kenveroworks/benson](https://github.com/kenveroworks/benson) adds a dedicated Settings window, a five-item menu bar menu, and Fish Audio voice replies with a speech speed control.
 
-[Download Benson 0.5.2 for Apple Silicon](https://github.com/perryraskin/benson/releases/tag/benson-0.5.2). It preserves commands that end with the wake word and confirms New Session with a local chime and on-screen message.
+[Download Benson 0.5.21 for Apple Silicon](https://github.com/perryraskin/benson/releases/tag/benson-0.5.21) (macOS 15 or later). The ZIP uses the Benson Local Dev certificate and has no Apple notarization. Verify the download against `SHA256SUMS.txt`. Upgrading from the ad-hoc signed 0.5.2 release may require macOS permissions and Keychain approval again.
 
 ## Selected changes from [upstream 0.5.12](https://github.com/kenveroworks/benson/releases/tag/v0.5.12) (local build 0.5.21)
 
