@@ -132,6 +132,14 @@ public struct SettingsView: SettingsContainer {
             permissionsAndTestCard.indexed("Permissions & Quick Command", tags: ["Accessibility", "Screen Recording", "microphone", "demo"])
         }
         SettingsGroup("Advanced", systemImage: "slider.horizontal.3") {
+            card("Request Efficiency") {
+                Toggle("Skip screenshots for simple navigation", isOn: $appState.skipNavigationScreenshot)
+                Toggle("Drop screenshots from previous commands", isOn: $appState.dropEarlierCommandScreenshots)
+                Toggle("Shorten long accessibility lists", isOn: $appState.trimAccessibilityList)
+            }.indexed("Request Efficiency", tags: ["latency", "screenshots", "navigation", "accessibility"])
+            card("Local Models") {
+                LocalModelsSettingsPage(appState: appState, speaker: downloadSpeakerModel, enhancer: downloadEnhancerModel)
+            }.indexed("Local Models", tags: ["download", "delete", "Parakeet", "Silero", "Smart Turn", "Voice ID", "echo"])
             advancedOptions.indexed("Advanced & Activity Log", tags: ["MCP", "log", "Ollama", "custom endpoint", "launch at login", "shortcuts"])
         }
     }

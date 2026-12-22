@@ -236,7 +236,8 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
         body["stream"] = true
         let req = try makeRequest(body: body, apiKey: payload.apiKey, streaming: true)
 
-        let (status, chunkStream) = try await LLMNetworking.streamData(for: req)
+        LLMRequestTrace.current?.markBuilt(bodyBytes: req.httpBody?.count ?? 0, messages: payload.messages)
+        let (status, chunkStream) = try await LLMNetworking.streamData(for: req, trace: LLMRequestTrace.current)
         guard (200..<300).contains(status) else {
             let errBytes = await LLMNetworking.collectErrorBody(from: chunkStream, maxBytes: 4096)
             let errText = LLMNetworking.scrubErrorBody(String(decoding: errBytes, as: UTF8.self), secretKey: payload.apiKey)
@@ -402,7 +403,8 @@ public final class AnthropicClient: JarvisLLMClient, @unchecked Sendable {
     ) async throws -> (data: Data, status: Int) {
         let body = buildRequestBody(payload, options: options)
         let req = try makeRequest(body: body, apiKey: payload.apiKey, streaming: false)
-        let (data, response) = try await session.data(for: req)
+        LLMRequestTrace.current?.markBuilt(bodyBytes: req.httpBody?.count ?? 0, messages: payload.messages)
+        let (data, response) = try await LLMNetworking.tracedData(session: session, for: req, trace: LLMRequestTrace.current)
         LLMRetryContext.record(response: response)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         return (data, status)

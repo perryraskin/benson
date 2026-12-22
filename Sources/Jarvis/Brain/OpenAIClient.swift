@@ -246,7 +246,8 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.withoutEscapingSlashes, .sortedKeys])
 
-        let (status, chunkStream) = try await LLMNetworking.streamData(for: req)
+        LLMRequestTrace.current?.markBuilt(bodyBytes: req.httpBody?.count ?? 0, messages: payload.messages)
+        let (status, chunkStream) = try await LLMNetworking.streamData(for: req, trace: LLMRequestTrace.current)
         guard (200..<300).contains(status) else {
             let errBytes = await LLMNetworking.collectErrorBody(from: chunkStream, maxBytes: 4096)
             let errText = LLMNetworking.scrubErrorBody(String(decoding: errBytes, as: UTF8.self), secretKey: payload.apiKey)
@@ -259,6 +260,7 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
         for try await chunk in chunkStream {
             if Task.isCancelled { throw CancellationError() }
             for data in sseDecoder.feedDataPayloads(chunk) {
+                LLMRequestTrace.current?.markFirstEvent()
                 try accumulator.handleEvent(
                     data,
                     modelID: payload.modelID,
@@ -270,6 +272,7 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
             }
         }
         for data in sseDecoder.finishDataPayloads() {
+            LLMRequestTrace.current?.markFirstEvent()
             try accumulator.handleEvent(
                 data,
                 modelID: payload.modelID,
@@ -315,7 +318,8 @@ public final class OpenAIClient: JarvisLLMClient, @unchecked Sendable {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.withoutEscapingSlashes, .sortedKeys])
 
-        let (data, response) = try await session.data(for: req)
+        LLMRequestTrace.current?.markBuilt(bodyBytes: req.httpBody?.count ?? 0, messages: payload.messages)
+        let (data, response) = try await LLMNetworking.tracedData(session: session, for: req, trace: LLMRequestTrace.current)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         return (data, status)
     }
@@ -975,6 +979,8 @@ private actor OpenAIWebSocketSession {
 
         do {
             try await withTaskCancellationHandler {
+                LLMRequestTrace.current?.markBuilt(bodyBytes: jsonString.utf8.count, messages: Array(payload.messages.dropFirst(syncedCountToSend)))
+                LLMRequestTrace.current?.markSent()
                 try await task.send(.string(jsonString))
                 while !accumulator.isTerminal {
                     if Task.isCancelled { throw CancellationError() }
@@ -988,6 +994,7 @@ private actor OpenAIWebSocketSession {
                     @unknown default:
                         continue
                     }
+                    LLMRequestTrace.current?.markFirstEvent()
                     try accumulator.handleEvent(
                         frameData,
                         modelID: payload.modelID,

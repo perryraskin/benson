@@ -181,7 +181,8 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
 
         var activeCaps = caps
         let initialReq = try makeStreamingRequest(for: activeCaps)
-        var (status, chunkStream) = try await LLMNetworking.streamData(for: initialReq)
+        LLMRequestTrace.current?.markBuilt(bodyBytes: initialReq.httpBody?.count ?? 0, messages: payload.messages)
+        var (status, chunkStream) = try await LLMNetworking.streamData(for: initialReq, trace: LLMRequestTrace.current)
         if (status == 400 || status == 422) && (activeCaps.forceToolChoice || activeCaps.includeReasoningEffort || activeCaps.includeThinkingToggle) {
             _ = await LLMNetworking.collectErrorBody(from: chunkStream, maxBytes: 4096)
             let relaxed = EndpointCapabilities(
@@ -195,7 +196,8 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
             }
             activeCaps = relaxed
             let retryReq = try makeStreamingRequest(for: activeCaps)
-            (status, chunkStream) = try await LLMNetworking.streamData(for: retryReq)
+            LLMRequestTrace.current?.markBuilt(bodyBytes: retryReq.httpBody?.count ?? 0, messages: payload.messages)
+            (status, chunkStream) = try await LLMNetworking.streamData(for: retryReq, trace: LLMRequestTrace.current)
         }
         if status == 400 || status == 422 {
             _ = await LLMNetworking.collectErrorBody(from: chunkStream, maxBytes: 4096)
@@ -322,7 +324,8 @@ public final class CustomOpenAIClient: JarvisLLMClient, @unchecked Sendable {
         req.setValue("Jarvis Desktop", forHTTPHeaderField: "X-Title")
         req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.withoutEscapingSlashes, .sortedKeys])
 
-        let (data, response) = try await session.data(for: req)
+        LLMRequestTrace.current?.markBuilt(bodyBytes: req.httpBody?.count ?? 0, messages: payload.messages)
+        let (data, response) = try await LLMNetworking.tracedData(session: session, for: req, trace: LLMRequestTrace.current)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         return (data, status)
     }

@@ -21,6 +21,16 @@ This fork of [kenveroworks/benson](https://github.com/kenveroworks/benson) adds 
 
 [Download Benson 0.5.2 for Apple Silicon](https://github.com/perryraskin/benson/releases/tag/benson-0.5.2). It preserves commands that end with the wake word and confirms New Session with a local chime and on-screen message.
 
+## Selected changes from [upstream 0.5.12](https://github.com/kenveroworks/benson/releases/tag/v0.5.12) (local build 0.5.21)
+
+- **Settings > Advanced > Request Efficiency** lets you turn off any of three defaults. Benson skips screenshots for simple navigation when the destination is elsewhere, removes earlier commands’ images while retaining their text, and prioritizes relevant controls in long accessibility lists.
+- **Settings > Advanced > Local Models** shows downloaded speech models and their disk usage. Choose the active Parakeet pack under Voice. Deleting a model requires confirmation and may turn off its feature.
+- Benson checks supported switches before clicking, waits for browser loading signals after navigation, and retries a blank-looking capture once.
+- Benson repairs common formatting mistakes in model actions locally. Shell, AppleScript and page script operations still require exact names. Existing action approvals apply.
+- Run `python3 scripts/latency_report.py --last 50` to summarize recent turns and model requests. The local timing logs under `~/Library/Logs/Benson/` record sizes, timings and tool outcomes without storing prompts, screenshots or API keys.
+
+The local build keeps the Benson Local Dev identity, Keychain helper, Fish Audio playback, voice interruptions and Parakeet English v2 with Ultra fallback.
+
 ## Voice interruptions and latency (local build 0.5.20)
 
 Enable **Interrupt While Speaking** to lower playback volume when speech starts. Say “stop” to end a reply or use the wake word for a new request. During an open conversation, a directed follow-up can interrupt without the wake word. Benson restores the volume after 900 ms if it hears no clear request. Confirmation prompts keep the mic muted during playback. This uses the existing local speech detector and recognizer.

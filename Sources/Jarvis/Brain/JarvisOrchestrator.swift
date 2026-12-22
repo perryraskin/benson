@@ -292,6 +292,83 @@ public final class JarvisOrchestrator {
     /// C13: Active CDP tab targeted by zero-hijack Background Mode browser automation.
     private var backgroundCDPTabID: String?
     /// Active user command text for the current task (used to prevent unrequested `watch_screen`/`guide_steps` triggers).
+    private static let valueToggleRoles: Set<String> = ["switch", "checkbox", "toggle"]
+
+    /// Why pressing `node` is not needed for the user's latest request (it already shows the asked-for
+    /// state), or nil to press it. Switches and checkboxes are read live.
+    fileprivate func toggleAlreadyDone(node: AXNodeSnapshot) async -> String? {
+        guard let intent = ToggleStatePolicy.currentIntent(from: activeUserCommand) else { return nil }
+        var value = node.value
+        if Self.valueToggleRoles.contains(TargetResolver.normalizedRole(node.role)) {
+            let id = node.id
+            value = await Task.detached(priority: .high) { AccessibilityEngine.shared.liveValue(id: id) }.value ?? node.value
+        }
+        return ToggleStatePolicy.alreadyDone(intent: intent, title: node.title, value: value, role: node.role)
+    }
+
+    /// The same check for a pointer click on a live element (its label only; the value is not known).
+    fileprivate func toggleAlreadyDone(title: String, role: String) -> String? {
+        ToggleStatePolicy.alreadyDone(intent: ToggleStatePolicy.currentIntent(from: activeUserCommand), title: title, value: nil, role: role)
+    }
+
+    /// A switch or checkbox's state right after pressing it, so the result line says what it is now.
+    fileprivate func toggleValueAfterPress(node: AXNodeSnapshot) async -> String? {
+        guard Self.valueToggleRoles.contains(TargetResolver.normalizedRole(node.role)) else { return nil }
+        let id = node.id
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        let v = await Task.detached(priority: .high) { AccessibilityEngine.shared.liveValue(id: id) }.value
+        return (v == "on" || v == "off" || v == "mixed") ? v : nil
+    }
+
+    nonisolated static func toggleSkipDetail(node: AXNodeSnapshot, reason: String, redact: Bool) -> String {
+        "did not press \(TargetResolver.describe(role: node.role, title: node.title, redactSecrets: redact)): \(reason), so this step is already done"
+    }
+
+    // MARK: - Page loading
+
+    /// Waits until the page in the frontmost browser has loaded (its accessibility web area says so), then
+    /// for the screen to settle, at most `maxWaitMs`. Outside a browser, or when the browser does not report
+    /// its load state, it only waits for the screen to settle.
+    private func waitForPageLoad(maxWaitMs: Int) async -> (ms: Int, loaded: Bool?) {
+        let started = Date()
+        func elapsed() -> Int { Int(Date().timeIntervalSince(started) * 1000) }
+        let front = NSWorkspace.shared.frontmostApplication
+        let pid = front?.processIdentifier ?? 0
+        let isBrowser = Self.browserAppNames.contains((front?.localizedName ?? "").lowercased())
+        var loaded: Bool? = nil
+        if isBrowser && pid > 0 {
+            var unknownSince: Date? = nil
+            while !Task.isCancelled && elapsed() < maxWaitMs {
+                let state = await Task.detached(priority: .high) {
+                    AccessibilityEngine.shared.webAreaLoadState(pid: pid)
+                }.value
+                loaded = state.flatMap { PageLoadPolicy.isLoaded(loaded: $0.loaded, progress: $0.progress) }
+                if loaded == true { break }
+                if loaded == nil {
+                    // No web area yet (a new tab) or no load state at all: give up on it after a second.
+                    if unknownSince == nil { unknownSince = Date() }
+                    if let since = unknownSince, Date().timeIntervalSince(since) > 1.0 { break }
+                } else {
+                    unknownSince = nil
+                }
+                try? await Task.sleep(nanoseconds: 120_000_000)
+            }
+        }
+        guard !Task.isCancelled, elapsed() < maxWaitMs else { return (elapsed(), loaded) }
+        let remaining = maxWaitMs - elapsed()
+        let winFrame = await Self.focusedWindowHintOffMain(for: pid)?.frame
+        await ScreenVisionEngine.shared.waitForScreenSettle(
+            windowFrame: winFrame,
+            cursorGlobalPoint: InputInjector.shared.currentMouseLocation(),
+            initialDelayMs: loaded == true ? 60 : 180,
+            maxWaitMs: UInt64(min(remaining, loaded == true ? 900 : 2000)),
+            idleSettleMs: 240
+        )
+        return (elapsed(), loaded)
+    }
+
+
+    private var lastNavigationAt: Date?
     private var activeUserCommand: String = ""
 
     private static let compactUtilityApps: Set<String> = [
@@ -898,10 +975,14 @@ public final class JarvisOrchestrator {
         let frontPID = frontApp?.processIdentifier ?? 0
         let appIsVisual = Self.visualFirstApps.contains(frontName.lowercased())
         let pureNonVisual = Self.isPureNonVisualCommand(trimmed)
+        if LatencySettings.skipNavigationScreenshot, ScreenshotPolicy.navigationTarget(forFirstTurnCommand: trimmed) != nil { return }
         let useVision = !pureNonVisual && (appIsVisual || shouldStartWithVision(command: trimmed) || Self.looksLikeCursorThisCommand(trimmed))
         let forceDeep = shouldStartWithDeep(command: trimmed)
         let rawMessagesSnapshot = sessionMessages
         let messagesSnapshot: [ConversationMessage] = {
+            if Self.earlierCommandImageCount(in: rawMessagesSnapshot) > 0 {
+                return Self.pruneExpiredTaskImages(in: rawMessagesSnapshot)
+            }
             if let lastCall = lastLLMCallAt,
                Date().timeIntervalSince(lastCall) > route.cacheTTLSeconds,
                rawMessagesSnapshot.contains(where: \.hasImage) {
@@ -1166,6 +1247,7 @@ public final class JarvisOrchestrator {
         let appIsVisual = Self.visualFirstApps.contains(frontName.lowercased())
         let trimmedPartial = partialCommand.trimmingCharacters(in: .whitespacesAndNewlines)
         let pureNonVisual = !trimmedPartial.isEmpty && Self.isPureNonVisualCommand(trimmedPartial)
+        if LatencySettings.skipNavigationScreenshot, ScreenshotPolicy.navigationTarget(forFirstTurnCommand: trimmedPartial) != nil { return }
         let wantsVision = !pureNonVisual && (appIsVisual
             || (!trimmedPartial.isEmpty && (shouldStartWithVision(command: trimmedPartial) || Self.looksLikeCursorThisCommand(trimmedPartial))))
         let retinaCenter: CGPoint? = (!preferWindowCrop && !trimmedPartial.isEmpty && Self.looksLikeCursorThisCommand(trimmedPartial))
@@ -1863,6 +1945,13 @@ public final class JarvisOrchestrator {
             OpenAIClient.shared.resetWebSocketSession()
             state.appendLog("Pruned expired cached screenshots after \(idleSec)s idle")
         }
+        // Screenshots of earlier commands show a screen that is gone; this command gets its own. Dropping them
+        // (their text stays) keeps every request of this command from uploading them again.
+        let droppedHistoryImages = Self.earlierCommandImageCount(in: sessionMessages)
+        if droppedHistoryImages > 0 {
+            sessionMessages = Self.pruneExpiredTaskImages(in: sessionMessages)
+            OpenAIClient.shared.resetWebSocketSession()
+        }
 
         // Show the Thinking orb immediately whenever we're NOT waiting on optional fast side-chatter triage
         let willTriageOpenSession = fromOpenSession && !untrustedOrigin && (KeychainStore.load(.geminiDecision) != nil || KeychainStore.load(.jev) != nil)
@@ -1915,15 +2004,12 @@ public final class JarvisOrchestrator {
             }
             if preRes.ok {
                 preOpenedNote = pre.target.displayLabel
+                lastNavigationAt = Date()
                 if !preRes.output.contains("Focused existing ") {
                     ScreenVisionEngine.shared.invalidateBufferedFrame()
-                    let preFrontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
-                    let preWinFrame = await Self.focusedWindowHintOffMain(for: preFrontPID)?.frame
-                    await ScreenVisionEngine.shared.waitForScreenSettle(
-                        windowFrame: preWinFrame,
-                        cursorGlobalPoint: InputInjector.shared.currentMouseLocation(),
-                        maxWaitMs: 900
-                    )
+                    // The first screenshot must show the page, not a blank tab that is still loading.
+                    let waited = await waitForPageLoad(maxWaitMs: PageLoadPolicy.maxWaitMs)
+                    state.appendLog("Pre-opened page: waited \(waited.ms) ms for it to load\(waited.loaded == true ? "" : waited.loaded == false ? " (still loading)" : "")")
                 }
             }
         }
@@ -2268,7 +2354,10 @@ public final class JarvisOrchestrator {
                 pendingZoomRequest = nil
                 let effectivePreferWindowCrop = (explicitZoom != nil) ? false : preferWindowCrop
                 let pureNonVisual = (turn == 1) && !forceScreenshot && explicitZoom == nil && preOpenedNote == nil && Self.isPureNonVisualCommand(command)
-                let preVision = !pureNonVisual && ((explicitZoom != nil) || forceScreenshot || (turn >= 2 && appIsVisual) || appIsVisual)
+                let perceptionStart = ProcessInfo.processInfo.systemUptime
+                let navigationTarget = turn == 1 && preOpenedNote == nil && explicitZoom == nil && LatencySettings.skipNavigationScreenshot
+                    ? ScreenshotPolicy.navigationTarget(forFirstTurnCommand: command) : nil
+                let preVision = navigationTarget == nil && !pureNonVisual && ((explicitZoom != nil) || forceScreenshot || (turn >= 2 && appIsVisual) || appIsVisual)
                 async let windowContext = untrustedOrigin ? "" : WindowMinimizer.context()
                 let axCap = (preVision || turn >= 2) ? 64 : 90
                 let retryMarkerPt: CGPoint? = (unchangedScreenStreak >= 1 || lastClickROIUnchanged) ? lastClickGlobalPoint : nil
@@ -2496,12 +2585,16 @@ public final class JarvisOrchestrator {
                 let finderPaths = await finderPathsTask
                 let audioTranscript = await audioEarTask
                 var captured = await frameTask
+                let skipNavigation = navigationTarget.map {
+                    !ScreenshotPolicy.navigationTargetAlreadyOnScreen($0, frontAppName: desktop.appName, windowTitle: desktop.windowTitle)
+                } ?? false
+                if skipNavigation { captured = nil }
 
                 if !skipDuplicateImage {
                     // If AX revealed an opaque canvas, capture fresh; if password fields or Set-of-Mark badges exist on an
                     // already-captured frame, apply them directly to the cached redacted CGImage (~5 ms vs ~150 ms double capture!).
                     let somBadges = Self.buildSoMBadges(from: desktop)
-                    if captured == nil && !pureNonVisual && (desktop.isVisuallyOpaque || forceScreenshot || explicitZoom != nil) {
+                    if captured == nil && !skipNavigation && !pureNonVisual && (navigationTarget != nil || desktop.isVisuallyOpaque || forceScreenshot || explicitZoom != nil) {
                         captured = await Self.captureFrameIfNeeded(
                             true,
                             preferActiveWindow: effectivePreferWindowCrop,
@@ -2545,6 +2638,33 @@ public final class JarvisOrchestrator {
                             )
                         }
                     }
+                }
+                if !skipDuplicateImage, let shot = captured,
+                   let navAt = lastNavigationAt, Date().timeIntervalSince(navAt) < 20,
+                   Self.browserAppNames.contains(desktop.appName.lowercased()),
+                   PageLoadPolicy.looksBlank(jpegBytes: shot.jpegData.count, width: Int(shot.encodedSize.width), height: Int(shot.encodedSize.height)) {
+                    lastNavigationAt = nil
+                    let waited = await waitForPageLoad(maxWaitMs: PageLoadPolicy.maxWaitMs)
+                    guard isTaskStillCurrent(taskID) else { return }
+                    if let again = await Self.captureFrameIfNeeded(
+                        true,
+                        preferActiveWindow: effectivePreferWindowCrop,
+                        frontmostPID: desktop.pid,
+                        preferredWindowFrame: desktop.windowFrame,
+                        preferredWindowTitle: desktop.windowTitle,
+                        cursorGlobalPoint: InputInjector.shared.currentMouseLocation(),
+                        retryClickGlobalPoint: retryMarkerPt,
+                        retinaCropCenter: retinaCenter,
+                        retinaCropSize: retinaSize,
+                        somBadges: Self.buildSoMBadges(from: desktop),
+                        privacyShieldEnabled: privacyEnabled,
+                        excludedAppNames: excludedApps,
+                        secureFieldGlobalRects: desktop.secureFieldRects,
+                        maxWidth: shotMaxWidth
+                    ) {
+                        captured = again
+                    }
+                    state.appendLog("Page still loading (\(shot.jpegData.count / 1024) KB screenshot): waited \(waited.ms) ms and looked again")
                 }
                 frame = captured
                 state.lastRedactionCount = frame?.redactedCount ?? 0
@@ -2636,7 +2756,9 @@ public final class JarvisOrchestrator {
                 let memorySnippet = (turn == 1) ? JarvisMemoryStore.shared.loadPromptSnippet() : nil
 
                 // B13: Base64-encode JPEG off @MainActor and drop raw `imageJPEG` once encoded (halves image RAM!)
+                let encodeStart = ProcessInfo.processInfo.systemUptime
                 let encodedB64: String? = skipDuplicateImage ? nil : await Self.encodeBase64OffMain(frame?.jpegData)
+                let base64Ms = encodedB64 == nil ? nil : Int((ProcessInfo.processInfo.systemUptime - encodeStart) * 1000)
                 guard isTaskStillCurrent(taskID) else { return }
 
                 let turnText = Self.composeTurnText(
@@ -2675,7 +2797,7 @@ public final class JarvisOrchestrator {
                 compactAndPruneSession(maxScreenshots: state.screenshotHistoryTurns)
                 state.sessionTurnCount = sessionMessages.count
 
-                let payload = LLMRequestPayload(
+                var request = LLMRequestPayload(
                     systemPrompt: JarvisPrompts.systemPrompt,
                     messages: sessionMessages,
                     tier: tier,
@@ -2684,6 +2806,15 @@ public final class JarvisOrchestrator {
                     customBaseURL: route.customBaseURL,
                     reasoningEffort: effectiveEffort
                 )
+
+                request.perception = LLMPerceptionTiming(
+                    turn: turn, perceptionMs: Int((ProcessInfo.processInfo.systemUptime - perceptionStart) * 1000),
+                    captureMs: encodedB64 == nil ? nil : frame?.captureMs, base64Ms: base64Ms,
+                    screenshotSkipped: skipNavigation ? ScreenshotPolicy.navigationSkipReason : nil,
+                    droppedHistoryImages: turn == 1 ? droppedHistoryImages : 0,
+                    warm: capturedHasWarmFrame, axTotal: desktop.elements.count
+                )
+                let payload = request
 
                 // SSE Streaming Tool-Call Execution: start Action #1 the instant its closing `}` streams in,
                 // and stream non-annotate `say` text live once it passes the anti-flicker gate!
@@ -2914,6 +3045,10 @@ public final class JarvisOrchestrator {
             guard isTaskStillCurrent(taskID) else { return }
             state.lastLatencyMs = llmResult.latencyMs
             lastLLMCallAt = Date()
+            if let trace = llmResult.trace {
+                state.appendLog(LLMLatencyLog.breakdownLine(trace, stats: LLMLatencyLog.shared.toolCallStats(model: trace.model)))
+                StageTimingRecorder.shared.noteModelRequest(trace)
+            }
             if let usage = llmResult.usage {
                 state.recordUsage(
                     inputTokens: usage.inputTokens,
@@ -3319,14 +3454,8 @@ public final class JarvisOrchestrator {
                     if reusedExistingTab {
                         try? await Task.sleep(nanoseconds: 120_000_000)
                     } else {
-                        let postFrontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
-                        let postWinFrame = await Self.focusedWindowHintOffMain(for: postFrontPID)?.frame ?? desktop.windowFrame
-                        await ScreenVisionEngine.shared.waitForScreenSettle(
-                            windowFrame: postWinFrame,
-                            cursorGlobalPoint: InputInjector.shared.currentMouseLocation(),
-                            preActionHash: preActionHash,
-                            idleSettleMs: plan.actions.contains(where: { $0.op == "open_url" }) ? 240 : 160
-                        )
+                        lastNavigationAt = Date()
+                        _ = await waitForPageLoad(maxWaitMs: PageLoadPolicy.maxWaitMs)
                     }
                 }
                 forceScreenshot = openedVisual || plan.need_screenshot || anyActionFailed
@@ -3419,6 +3548,15 @@ public final class JarvisOrchestrator {
             copy.clearImage()
             return copy
         }
+    }
+
+    /// Screenshots a new command would drop from the history (all of them when the setting is on).
+    public nonisolated static func earlierCommandImageCount(
+        in messages: [ConversationMessage],
+        enabled: Bool = LatencySettings.dropEarlierCommandScreenshots
+    ) -> Int {
+        guard enabled else { return 0 }
+        return messages.reduce(0) { $0 + ($1.hasImage ? 1 : 0) }
     }
 
     public nonisolated static func pruneAndCompact(
@@ -4903,6 +5041,13 @@ public final class JarvisOrchestrator {
 
                     let dodged: JarvisOrchestrator.DodgedPointerOutcome = await orchestrator.withOverlayDodge(for: ptrPt, secondPoint: dragEndPt) {
                         let target = await self.orchestrator.resolveActionTargetForSafety(action, frame: self.frame, alreadyDodged: true, coordinateSpace: self.coordinateSpace)
+                        if action.op == "click", let why = self.orchestrator.toggleAlreadyDone(title: target.title, role: target.role) {
+                            return .executed(
+                                SingleExecResult("did not click \(target.description(redactSecrets: privacyOn)): \(why), so this step is already done"),
+                                preROIHash: nil,
+                                preFrontPID: stepPreFrontPID
+                            )
+                        }
                         if let risk = JarvisOrchestrator.evaluateResolvedTargetSafety(
                             for: action,
                             frontmostApp: liveFrontApp,
@@ -5328,6 +5473,13 @@ public final class JarvisOrchestrator {
 
                 let dodged: DodgedPointerOutcome = await withOverlayDodge(for: ptrPt, secondPoint: dragEndPt) {
                     let target = await self.resolveActionTargetForSafety(action, frame: frame, alreadyDodged: true, coordinateSpace: coordinateSpace)
+                    if action.op == "click", let why = self.toggleAlreadyDone(title: target.title, role: target.role) {
+                        return .executed(
+                            SingleExecResult("did not click \(target.description(redactSecrets: privacyOn)): \(why), so this step is already done"),
+                            preROIHash: nil,
+                            preFrontPID: stepPreFrontPID
+                        )
+                    }
                     if let risk = Self.evaluateResolvedTargetSafety(
                         for: action,
                         frontmostApp: liveFrontApp,
@@ -5920,12 +6072,18 @@ public final class JarvisOrchestrator {
                     state.phase = .acting
                 }
             }
+            if let node = cachedNode, let why = await toggleAlreadyDone(node: node) {
+                return SingleExecResult(Self.toggleSkipDetail(node: node, reason: why, redact: privacyOn))
+            }
             let bgOnly = state.backgroundModeEnabled
             let r = await Task.detached(priority: .high) {
                 AccessibilityEngine.shared.press(id: id, backgroundOnly: bgOnly, privacyShieldEnabled: privacyOn, excludedAppNames: excludedApps)
             }.value
             if let pt = r.point {
                 state.moveAgentCursor(to: pt, clicked: true)
+            }
+            if r.ok, let node = cachedNode, let value = await toggleValueAfterPress(node: node) {
+                return SingleExecResult(r.detail + " (" + value + ")", clickedPoint: r.point)
             }
             return SingleExecResult(r.detail, clickedPoint: r.point, failed: !r.ok)
 
@@ -6010,6 +6168,10 @@ public final class JarvisOrchestrator {
                 let node = match.node
                 if StatusPillController.shared.overlapsActiveConfirmation(node.center) {
                     return SingleExecResult("Blocked press overlapping active confirmation card", failed: true)
+                }
+                // "Play" on something already playing, "on" for a switch that is already on: nothing to press.
+                if let why = await toggleAlreadyDone(node: node) {
+                    return SingleExecResult(Self.toggleSkipDetail(node: node, reason: why, redact: privacyOn))
                 }
                 let liveHit = await withOverlayDodge(for: node.center) {
                     await Self.hitTestElementDetailedOffMain(at: node.center)
@@ -7715,7 +7877,8 @@ public final class JarvisOrchestrator {
         untrusted.append(desktop.compactPromptSummary(
             redactSecrets: privacyEnabled,
             imageLogicalBounds: frame?.logicalBounds,
-            imageEncodedSize: frame?.promptCoordinateSize(space: coordinateSpace)
+            imageEncodedSize: frame?.promptCoordinateSize(space: coordinateSpace),
+            relevantTo: LatencySettings.trimAccessibilityList ? command : nil
         ))
         if let cdpSummary {
             untrusted.append(privacyEnabled ? PrivacyRedactor.redactText(cdpSummary) : cdpSummary)
